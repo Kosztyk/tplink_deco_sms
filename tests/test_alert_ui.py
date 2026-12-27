@@ -316,11 +316,16 @@ def scenario(browser, width):
         }
         assert timing.inner_text().strip() == "Delay 0 s · Cooldown 30 min"
         assert robot.get_attribute("aria-checked") == "true"
-        # A stale status response must not undo newer settings.
+        # A stale status response must not undo newer settings. A closed
+        # dialog stays in the DOM until Chromium dispatches its close event.
+        # Polling deliberately skips ticks while any dialog is present.
+        page.locator("dialog").wait_for(state="detached")
         page.evaluate("window.defer=true;window.oldRefresh=tick();void 0")
+        page.wait_for_function("typeof window.release === 'function'")
         timing.click()
         click("Restore defaults")
-        page.evaluate("release();window.oldRefresh")
+        page.locator("dialog").wait_for(state="detached")
+        page.evaluate("window.release();window.oldRefresh")
         assert page.evaluate(timing_calls)[-1]["service_data"]["rule"] == {}
         assert timing.inner_text().strip() == "Delay 15 s · Cooldown 15 min"
         assert field("Search alerts").input_value() == "Robot"
