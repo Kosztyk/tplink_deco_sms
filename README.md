@@ -4,7 +4,7 @@
 
 # TP-Link Deco SMS
 
-Send and read text messages through a compatible Deco gateway's SIM, choose which Home Assistant alerts reach your phone, and monitor the mesh from one local panel. The integration connects directly to the gateway. It works independently of `tplink_deco`.
+Send and read text messages through a compatible Deco gateway's SIM, choose which Home Assistant alerts reach your phone, and monitor the mesh from one local panel. The integration connects directly to the gateway. 
 
 [![Validation](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml/badge.svg)](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-146b68)](LICENSE)
