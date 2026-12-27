@@ -1,0 +1,185 @@
+list_gateways:
+  name: List Deco SMS gateways
+  description: Return loaded gateway IDs, sending permissions and unread counts.
+  fields: {}
+get_sms:
+  name: Read SMS
+  description: Read one inbox or sent page. The response includes phone numbers and text. Automation traces may retain responses.
+  fields:
+    entry_id: &entry_id
+      name: Gateway
+      description: Choose the TP-Link Deco SMS entry. Optional with one configured gateway.
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+    box:
+      name: Mailbox
+      default: inbox
+      selector:
+        select:
+          options:
+            - label: Inbox
+              value: inbox
+            - label: Sent
+              value: outbox
+    amount:
+      name: Number of messages
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 8
+          mode: box
+    from_id:
+      name: Continue from message ID
+      description: Last ID on the previous page. Leave both cursors empty for the latest page.
+      selector: &cursor
+        number:
+          min: 0
+          max: 2147483647
+          mode: box
+    start_id:
+      name: Starting ID
+      description: Alternative cursor. Do not combine with the previous page ID.
+      selector: *cursor
+send_sms:
+  name: Send SMS
+  description: Submit one SMS using the SIM. Carrier charges may apply. Check Sent before retrying an uncertain result.
+  fields:
+    entry_id: *entry_id
+    to:
+      name: Recipient
+      description: Use digits and an optional leading plus sign.
+      required: true
+      selector:
+        text:
+          type: tel
+    message:
+      name: Message
+      description: One SMS segment. Up to 160 GSM units or 70 UTF-16 units.
+      required: true
+      selector:
+        text:
+          multiline: true
+send_status:
+  name: Check SMS send status
+  description: Ask the modem about an existing message ID without sending another message.
+  fields:
+    entry_id: *entry_id
+    message_id:
+      name: Message ID
+      required: true
+      selector: *cursor
+get_overview:
+  name: Deco network and mobile overview
+  description: Return the current mesh and mobile readings without opening the mailbox. Client names may appear in traces.
+  fields:
+    entry_id: *entry_id
+router_info:
+  name: Read router details
+  description: Read Wi-Fi, LED, internet, security and quality information from this router on demand.
+  fields:
+    entry_id: *entry_id
+router_command:
+  name: Apply a confirmed router change
+  description: Use the Deco SMS panel for these experimental admin controls. Network changes may disconnect devices.
+  fields:
+    entry_id:
+      name: Gateway
+      required: true
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+    command:
+      name: Command
+      required: true
+      selector:
+        select:
+          options: [guest_on, guest_off, led_on, led_off, scan, optimize, block, unblock, prioritize, unprioritize]
+    target:
+      name: Band or client reference from the panel
+      selector:
+        text: {}
+    confirm:
+      name: Confirm one change
+      required: true
+      selector:
+        boolean: {}
+client_controls:
+  name: List manageable clients
+  description: Return short-lived client references for the administrator panel. Router controls must be enabled.
+  fields:
+    entry_id:
+      name: Gateway
+      required: true
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+list_alerts:
+  name: List SMS alerts
+  description: Show Floorplan, network and custom rules and recent submission metadata for this administrator.
+  fields:
+    entry_id:
+      name: Gateway
+      required: true
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+set_alert:
+  name: Manage one SMS alert
+  description: Use timing to change a delay and cooldown without changing the enabled state. Saving custom content leaves the alert disabled.
+  fields:
+    entry_id: *entry_id
+    operation:
+      name: Operation
+      required: true
+      selector:
+        select:
+          options: [save, toggle, delete, timing]
+    id:
+      name: Alert identifier
+      selector:
+        text: {}
+    enabled:
+      name: Enable the selected alert
+      selector:
+        boolean: {}
+    rule:
+      name: Custom rule or timing settings
+      description: For timing, supply hold_seconds (0–86400) and cooldown_minutes (1–1440). Use an empty object to reset a built-in rule.
+      selector:
+        object: {}
+mailbox_action:
+  name: Manage the Deco mailbox
+  description: Use Inbox and Sent in the Deco SMS panel. Deletion is permanent. A confirmed change requires a signed-in administrator.
+  fields:
+    entry_id: *entry_id
+    command:
+      name: Command
+      required: true
+      selector:
+        select:
+          options: [read, read_all, delete]
+    box:
+      name: Mailbox
+      selector:
+        select:
+          options: [inbox, outbox]
+    confirm:
+      name: Confirm operation
+      required: true
+      selector:
+        boolean: {}
+    message_id:
+      name: Message ID
+      selector: *cursor
+    from_id:
+      name: Continue from message ID
+      selector: *cursor
+    timestamp:
+      name: Message timestamp
+      selector:
+        number:
+          min: 0
+          max: 4294967295
+          mode: box

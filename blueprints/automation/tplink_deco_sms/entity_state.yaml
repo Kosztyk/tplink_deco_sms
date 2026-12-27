@@ -1,0 +1,117 @@
+blueprint:
+  name: Deco SMS • Device offline or sensor alert
+  description: >
+    Preview an alert or send one SMS when a device, alarm or other entity stays in the selected state.
+    Offline alerts default to 15 seconds. Choose zero seconds for immediate alerts.
+    This automation ignores the first creation of an entity.
+  domain: automation
+  homeassistant:
+    min_version: "2025.1.0"
+  input:
+    watch_entity:
+      name: Entity to watch
+      selector:
+        entity: {}
+    target_state:
+      name: Alert state
+      description: Choose the raw state for the selected entity.
+      default: "off"
+      selector:
+        select:
+          options:
+            - label: Offline connectivity sensor
+              value: "off"
+            - label: Away or disconnected tracker
+              value: "not_home"
+            - label: Unavailable entity
+              value: "unavailable"
+            - label: Active binary sensor
+              value: "on"
+            - label: Triggered alarm panel
+              value: "triggered"
+    hold_seconds:
+      name: Minimum time in this state
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 86400
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    gateway:
+      name: Deco SMS gateway
+      description: Choose the integration entry for the Deco containing your SIM.
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+    message:
+      name: SMS text
+      description: Use a short, fixed message. Keep it within one SMS segment. Do not include passwords or verification codes.
+      selector:
+        text: {}
+    recipient:
+      name: Recipient
+      description: Enter one mobile number including its country code, e.g. +40 followed by the number without its initial zero. Leave empty for preview.
+      default: ""
+      selector:
+        text:
+          type: tel
+    live_send:
+      name: Send real SMS
+      description: Off shows a local preview. Turn on only after checking the recipient and enabling sending in the integration. Carrier charges may apply.
+      default: false
+      selector:
+        boolean: {}
+mode: single
+max_exceeded: silent
+trace:
+  stored_traces: 0
+variables:
+  live: !input live_send
+  phone: !input recipient
+  alert_text: !input message
+  sms_result: {}
+triggers:
+  - trigger: state
+    entity_id: !input watch_entity
+    to: !input target_state
+    for:
+      seconds: !input hold_seconds
+conditions:
+  - condition: template
+    value_template: "{{ trigger is defined and trigger.platform == 'state' and trigger.from_state is not none }}"
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ not live }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: deco_sms_alert_preview
+          title: Deco SMS preview
+          message: "Preview only. No SMS was sent. {{ alert_text }}"
+      - stop: Preview finished
+  - if:
+      - condition: template
+        value_template: "{{ phone is string and phone | trim | length > 0 and alert_text is string and alert_text | trim | length > 0 }}"
+    then:
+      - action: tplink_deco_sms.send_sms
+        data:
+          entry_id: !input gateway
+          to: !input recipient
+          message: !input message
+        response_variable: sms_result
+        continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ sms_result is not defined or sms_result is not mapping or sms_result.get('status') != 'sent' }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: deco_sms_alert_problem
+          title: Deco SMS could not confirm submission
+          message: >
+            {{ this.attributes.friendly_name | default('Deco alert') }} returned
+            {{ sms_result.get('status', 'no result') if sms_result is defined and sms_result is mapping else 'no result' }}.
+            Check the recipient, permissions and Sent folder before considering a retry.

@@ -1,0 +1,32 @@
+{
+  "domain": "tplink_deco_sms",
+  "name": "TP-Link Deco SMS",
+  "after_dependencies": [
+    "frontend",
+    "panel_custom",
+    "persistent_notification",
+    "websocket_api",
+    "http"
+  ],
+  "categories": [
+    "messaging_notifications.email_sms_calls",
+    "computers_network.routers_network",
+    "presence_location.network_presence"
+  ],
+  "codeowners": [
+    "@Kosztyk"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
+  "documentation": "https://github.com/Kosztyk/tplink_deco_sms",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Kosztyk/tplink_deco_sms/issues",
+  "requirements": [
+    "paramiko==4.0.0",
+    "tplink-deco-api==2.2.0"
+  ],
+  "version": "0.1.0"
+}

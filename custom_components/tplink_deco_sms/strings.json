@@ -1,0 +1,908 @@
+{
+  "title": "TP-Link Deco SMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to your main Deco",
+        "description": "Enter the LAN address of the Deco with the SIM. Select the local app port. If 20001 was refused, try 22. This step checks the SSH key without signing in. The refresh interval can be 60 to 3600 seconds.",
+        "data": {
+          "host": "Main Deco IP address",
+          "port": "Deco app port (TCP)",
+          "poll_seconds": "Refresh interval"
+        }
+      },
+      "reconfigure": {
+        "title": "Connect to your main Deco",
+        "description": "Enter the LAN address of the Deco with the SIM. Select the local app port. If 20001 was refused, try 22. This step checks the SSH key without signing in. The refresh interval can be 60 to 3600 seconds.",
+        "data": {
+          "host": "Main Deco IP address",
+          "port": "Deco app port (TCP)",
+          "poll_seconds": "Refresh interval"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect to your main Deco",
+        "description": "Enter the LAN address of the Deco with the SIM. Select the local app port. If 20001 was refused, try 22. This step checks the SSH key without signing in. The refresh interval can be 60 to 3600 seconds.",
+        "data": {
+          "host": "Main Deco IP address",
+          "port": "Deco app port (TCP)",
+          "poll_seconds": "Refresh interval"
+        }
+      },
+      "credentials": {
+        "title": "Verify the Deco and sign in",
+        "description": "Verify that **{host}** on TCP port **{port}** is your Deco. Compare the SHA-256 fingerprint with a trusted copy before confirming.\n\n`{fingerprint}`\n\nUse the owner's TP-Link ID email and password. Home Assistant stores them locally to read the router.\n\nIncoming events start after a baseline check. Send only to trusted numbers. Admins can read the inbox and sent messages on demand.",
+        "data": {
+          "confirm_key": "I trust this Deco and its key",
+          "email": "Owner TP-Link ID email",
+          "password": "TP-Link ID password",
+          "poll_inbox": "Check inbox and emit incoming SMS events",
+          "event_content": "Include sender and text in HA events (may be recorded)",
+          "send_enabled": "Allow sending SMS (carrier charges may apply)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The local Deco session was interrupted. Check the connection and try again.",
+      "invalid_host": "Use a private IPv4 address without a port or URL.",
+      "invalid_auth": "Sign-in failed. Check the owner email and password.",
+      "invalid_reply": "The router did not return a valid local TMP capability list. Check model and firmware compatibility.",
+      "verify_key": "Verify the fingerprint before signing in.",
+      "key_changed": "The saved key is different. Verify the new key independently before continuing.",
+      "enable_inbox": "Enable inbox checks before including message content.",
+      "tcp_refused": "The selected TCP port refused the connection. Confirm the main Deco IP. If the port is 20001, try 22.",
+      "tcp_unreachable": "Home Assistant has no network route to the Deco. Check its LAN address, subnet and network isolation.",
+      "tcp_denied": "Home Assistant was denied permission to open the local connection. Check outbound network rules.",
+      "tcp_timeout": "The TCP connection timed out. Check the LAN address, firewall and network isolation.",
+      "tcp_error": "Home Assistant could not open a TCP connection. Check LAN connectivity to the main Deco.",
+      "ssh_banner": "TCP connected, but the Deco did not provide a valid SSH greeting. Close the Deco app and verify the selected port.",
+      "ssh_closed": "The SSH connection closed before key verification. Close the Deco app and try again.",
+      "ssh_timeout": "The Deco began SSH negotiation but did not complete it in time. Close the Deco app and try again.",
+      "ssh_incompatible": "The Deco and Home Assistant could not agree on an SSH version or algorithms. Check firmware compatibility.",
+      "ssh_negotiation": "The SSH greeting arrived, but negotiation failed before key verification. Check firmware compatibility.",
+      "ssh_key": "The SSH connection ended before Home Assistant could read the host key.",
+      "ssh_client": "The local SSH client failed during key verification. Check the TP-Link Deco SMS log for the error type.",
+      "tmp_tunnel": "The Deco accepted sign-in but could not open the local app channel. Check the port and firmware.",
+      "tmp_session": "The app channel opened, but the Deco did not start a TMP session. Close the Deco app and check firmware compatibility."
+    },
+    "abort": {
+      "already_configured": "This Deco is already configured.",
+      "key_changed": "The host key changed during setup. Sign-in was stopped. Verify the router before starting again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unread_messages": {
+        "name": "Unread SMS"
+      },
+      "sim_status": {
+        "name": "SIM status",
+        "state": {
+          "ready": "Ready",
+          "no_sim": "No SIM",
+          "pin_lock": "PIN required",
+          "pin_verified": "PIN verified",
+          "puk_lock": "PUK required",
+          "blocked": "Blocked",
+          "unknown": "Unknown"
+        }
+      },
+      "operator": {
+        "name": "Mobile operator"
+      },
+      "network_type": {
+        "name": "Mobile network"
+      },
+      "signal_strength": {
+        "name": "Cellular signal"
+      },
+      "signal_strength_lte": {
+        "name": "LTE signal"
+      },
+      "sms_status": {
+        "name": "SMS access",
+        "state": {
+          "ok": "Available",
+          "not_advertised": "Not advertised",
+          "locked": "Restricted",
+          "unknown_version": "Unrecognized version",
+          "router_error": "Router error",
+          "invalid_response": "Invalid response",
+          "connection_error": "Connection interrupted"
+        }
+      },
+      "modem_status": {
+        "name": "Modem access",
+        "state": {
+          "ok": "Available",
+          "not_advertised": "Not advertised",
+          "locked": "Restricted",
+          "unknown_version": "Unrecognized version",
+          "router_error": "Router error",
+          "invalid_response": "Invalid response",
+          "connection_error": "Connection interrupted"
+        }
+      },
+      "data_status": {
+        "name": "Data usage access",
+        "state": {
+          "ok": "Available",
+          "not_advertised": "Not advertised",
+          "locked": "Restricted",
+          "unknown_version": "Unrecognized version",
+          "router_error": "Router error",
+          "invalid_response": "Invalid response",
+          "connection_error": "Connection interrupted"
+        }
+      },
+      "data_usage": {
+        "name": "Mobile data used"
+      },
+      "data_allowance": {
+        "name": "Mobile data allowance"
+      },
+      "uplink_rate": {
+        "name": "Mobile upload"
+      },
+      "downlink_rate": {
+        "name": "Mobile download"
+      },
+      "inbox_status": {
+        "name": "Inbox monitoring",
+        "state": {
+          "ok": "Available",
+          "not_advertised": "Not advertised",
+          "locked": "Restricted",
+          "unknown_version": "Unrecognized version",
+          "router_error": "Router error",
+          "invalid_response": "Invalid response",
+          "unsupported": "Unsupported",
+          "disabled": "Disabled",
+          "pending": "Waiting for first check",
+          "connection_error": "Connection interrupted"
+        }
+      },
+      "backup_status": {
+        "name": "Cellular backup discovery",
+        "state": {
+          "ok": "Profile detected",
+          "disabled": "Disabled",
+          "no_list": "No backup list",
+          "no_profile": "No matching cellular profile",
+          "no_components": "No supported features listed",
+          "ambiguous": "Multiple matching profiles",
+          "invalid_response": "Invalid response",
+          "router_error": "Router error",
+          "connection_error": "Connection interrupted"
+        }
+      },
+      "cellular_wan": {
+        "name": "Cellular WAN status",
+        "state": {
+          "enabled": "Enabled",
+          "disabled": "Disabled",
+          "offline": "Offline",
+          "stand_by": "Standby"
+        }
+      },
+      "ethernet_wan": {
+        "name": "Ethernet WAN status",
+        "state": {
+          "enabled": "Enabled",
+          "disabled": "Disabled",
+          "offline": "Offline",
+          "stand_by": "Standby"
+        }
+      },
+      "node_count": {
+        "name": "Mesh nodes"
+      },
+      "online_nodes": {
+        "name": "Online nodes"
+      },
+      "tracked_clients": {
+        "name": "Discovered clients online"
+      },
+      "main_clients": {
+        "name": "Main network clients"
+      },
+      "guest_clients": {
+        "name": "Guest clients"
+      },
+      "wired_clients": {
+        "name": "Ethernet clients"
+      },
+      "reported_clients": {
+        "name": "Reported clients"
+      },
+      "active_alerts": {
+        "name": "Active enabled alerts"
+      },
+      "active_critical": {
+        "name": "Active critical alerts"
+      },
+      "active_info": {
+        "name": "Active info alerts"
+      },
+      "active_unavailable": {
+        "name": "Active unavailable alerts"
+      },
+      "active_uplink": {
+        "name": "Active uplink"
+      },
+      "active_warning": {
+        "name": "Active warning alerts"
+      },
+      "auto_update_window": {
+        "name": "Update window"
+      },
+      "backhaul": {
+        "name": "Backhaul type"
+      },
+      "band2_4_advice": {
+        "name": "2.4 GHz advice"
+      },
+      "band2_4_channel": {
+        "name": "2.4 GHz channel"
+      },
+      "band2_4_clients": {
+        "name": "2.4 GHz clients"
+      },
+      "band2_4_width": {
+        "name": "2.4 GHz width"
+      },
+      "band5_1_advice": {
+        "name": "5 (1) GHz advice"
+      },
+      "band5_1_channel": {
+        "name": "5 (1) GHz channel"
+      },
+      "band5_1_width": {
+        "name": "5 (1) GHz width"
+      },
+      "band5_2_advice": {
+        "name": "5 (2) GHz advice"
+      },
+      "band5_2_channel": {
+        "name": "5 (2) GHz channel"
+      },
+      "band5_2_width": {
+        "name": "5 (2) GHz width"
+      },
+      "band5_advice": {
+        "name": "5 GHz advice"
+      },
+      "band5_channel": {
+        "name": "5 GHz channel"
+      },
+      "band5_clients": {
+        "name": "5 GHz clients"
+      },
+      "band5_width": {
+        "name": "5 GHz width"
+      },
+      "band6_1_advice": {
+        "name": "6 (1) GHz advice"
+      },
+      "band6_1_channel": {
+        "name": "6 (1) GHz channel"
+      },
+      "band6_1_width": {
+        "name": "6 (1) GHz width"
+      },
+      "band6_2_advice": {
+        "name": "6 (2) GHz advice"
+      },
+      "band6_2_channel": {
+        "name": "6 (2) GHz channel"
+      },
+      "band6_2_width": {
+        "name": "6 (2) GHz width"
+      },
+      "band6_advice": {
+        "name": "6 GHz advice"
+      },
+      "band6_channel": {
+        "name": "6 GHz channel"
+      },
+      "band6_clients": {
+        "name": "6 GHz clients"
+      },
+      "band6_width": {
+        "name": "6 GHz width"
+      },
+      "band_selection": {
+        "name": "Band selection"
+      },
+      "billing_day": {
+        "name": "Billing cycle day"
+      },
+      "billing_reset_date": {
+        "name": "Estimated data reset"
+      },
+      "blocked": {
+        "name": "Blocked devices"
+      },
+      "carrier_selection": {
+        "name": "Operator selection"
+      },
+      "cellular_seconds": {
+        "name": "Time on mobile network"
+      },
+      "channel_advice": {
+        "name": "Channel advice"
+      },
+      "client_health": {
+        "name": "Client list integrity"
+      },
+      "clients": {
+        "name": "Connected clients"
+      },
+      "clients_error": {
+        "name": "Client last poll error"
+      },
+      "clients_ms": {
+        "name": "Client response time"
+      },
+      "clients_status": {
+        "name": "Client poll status"
+      },
+      "clients_success": {
+        "name": "Client last successful poll"
+      },
+      "clients_timeouts": {
+        "name": "Client timeouts"
+      },
+      "coverage_gap": {
+        "name": "Client count difference"
+      },
+      "cpu": {
+        "name": "CPU usage"
+      },
+      "cpu_average": {
+        "name": "Smoothed CPU usage"
+      },
+      "data_limit_mode": {
+        "name": "Allowance type"
+      },
+      "data_remaining": {
+        "name": "Mobile data remaining"
+      },
+      "data_used_percent": {
+        "name": "Mobile allowance used"
+      },
+      "data_warning_percent": {
+        "name": "Router warning threshold"
+      },
+      "detection_mode": {
+        "name": "Offline detection"
+      },
+      "dhcp_capacity": {
+        "name": "DHCP pool size"
+      },
+      "dhcp_in_use": {
+        "name": "DHCP addresses in use"
+      },
+      "dhcp_leases": {
+        "name": "DHCP leases"
+      },
+      "dhcp_reservations": {
+        "name": "DHCP reservations"
+      },
+      "down": {
+        "name": "Download"
+      },
+      "download_limit": {
+        "name": "Download limit"
+      },
+      "enabled_alerts": {
+        "name": "Enabled alerts"
+      },
+      "enabled_critical": {
+        "name": "Enabled critical alerts"
+      },
+      "enabled_info": {
+        "name": "Enabled info alerts"
+      },
+      "enabled_unavailable": {
+        "name": "Enabled unavailable alerts"
+      },
+      "enabled_warning": {
+        "name": "Enabled warning alerts"
+      },
+      "firmware": {
+        "name": "Installed firmware"
+      },
+      "fixed_wan_port": {
+        "name": "Fixed WAN port"
+      },
+      "guest_down": {
+        "name": "Guest download limit"
+      },
+      "guest_remaining": {
+        "name": "Guest time remaining"
+      },
+      "guest_up": {
+        "name": "Guest upload limit"
+      },
+      "hardware": {
+        "name": "Hardware version"
+      },
+      "inbox_total": {
+        "name": "Inbox messages"
+      },
+      "iot_clients": {
+        "name": "IoT clients"
+      },
+      "last_inbox_check": {
+        "name": "Last successful inbox check"
+      },
+      "last_incident_time": {
+        "name": "Last security incident"
+      },
+      "last_seen": {
+        "name": "Last seen"
+      },
+      "last_sms_reason": {
+        "name": "Last SMS failure reason"
+      },
+      "last_sms_result": {
+        "name": "Last SMS result"
+      },
+      "last_sms_time": {
+        "name": "Last SMS result time"
+      },
+      "last_switch_time": {
+        "name": "Last uplink change"
+      },
+      "last_test_download": {
+        "name": "Test download"
+      },
+      "last_test_jitter": {
+        "name": "Test jitter"
+      },
+      "last_test_latency": {
+        "name": "Test latency"
+      },
+      "last_test_time": {
+        "name": "Last speed test"
+      },
+      "last_test_upload": {
+        "name": "Test upload"
+      },
+      "latest_firmware": {
+        "name": "Latest firmware"
+      },
+      "led_mode": {
+        "name": "LED mode"
+      },
+      "led_window": {
+        "name": "LED night hours"
+      },
+      "link": {
+        "name": "Connection type"
+      },
+      "linked_wan_port": {
+        "name": "Connected WAN port"
+      },
+      "lte_band": {
+        "name": "Active LTE bands"
+      },
+      "lte_earfcn": {
+        "name": "LTE channel EARFCN"
+      },
+      "lte_pci": {
+        "name": "LTE physical cell ID"
+      },
+      "memory": {
+        "name": "Memory usage"
+      },
+      "memory_average": {
+        "name": "Smoothed memory usage"
+      },
+      "mesh_source": {
+        "name": "Mesh data source"
+      },
+      "missing_alerts": {
+        "name": "Missing alert sources"
+      },
+      "network": {
+        "name": "Network interface"
+      },
+      "network_mode": {
+        "name": "Preferred network mode"
+      },
+      "node": {
+        "name": "Connected node"
+      },
+      "nodes_error": {
+        "name": "Node last poll error"
+      },
+      "nodes_ms": {
+        "name": "Node response time"
+      },
+      "nodes_status": {
+        "name": "Node poll status"
+      },
+      "nodes_success": {
+        "name": "Node last successful poll"
+      },
+      "nodes_timeouts": {
+        "name": "Node timeouts"
+      },
+      "operation_mode": {
+        "name": "Operating mode"
+      },
+      "outbox_total": {
+        "name": "Sent folder messages"
+      },
+      "parent": {
+        "name": "Parent node"
+      },
+      "pin_attempts": {
+        "name": "PIN attempts remaining"
+      },
+      "preferred_band": {
+        "name": "Preferred band"
+      },
+      "preferred_node": {
+        "name": "Preferred node"
+      },
+      "primary_cell": {
+        "name": "Primary LTE band"
+      },
+      "priority_remaining": {
+        "name": "Priority remaining"
+      },
+      "protected_days": {
+        "name": "Days protected"
+      },
+      "qos_down": {
+        "name": "QoS download"
+      },
+      "qos_up": {
+        "name": "QoS upload"
+      },
+      "quality": {
+        "name": "Channel status"
+      },
+      "reboot_day": {
+        "name": "Reboot day"
+      },
+      "reboot_repeat": {
+        "name": "Reboot frequency"
+      },
+      "reboot_time": {
+        "name": "Reboot time"
+      },
+      "router_errors": {
+        "name": "Router read errors"
+      },
+      "router_observed": {
+        "name": "Last router reading"
+      },
+      "rsrp": {
+        "name": "RSRP"
+      },
+      "rsrq": {
+        "name": "RSRQ"
+      },
+      "rssi": {
+        "name": "RSSI"
+      },
+      "rx_rate": {
+        "name": "Receive link rate"
+      },
+      "security_incidents": {
+        "name": "Security incidents"
+      },
+      "selected_bands": {
+        "name": "Selected bands"
+      },
+      "signal_dbm": {
+        "name": "Client signal"
+      },
+      "snr": {
+        "name": "SNR"
+      },
+      "tx_power": {
+        "name": "Transmit power"
+      },
+      "tx_rate": {
+        "name": "Transmit link rate"
+      },
+      "up": {
+        "name": "Upload"
+      },
+      "uplink_since": {
+        "name": "Uplink observed since"
+      },
+      "uplink_source": {
+        "name": "Uplink evidence"
+      },
+      "upload_limit": {
+        "name": "Upload limit"
+      },
+      "uptime": {
+        "name": "Uptime"
+      },
+      "wan_port_mode": {
+        "name": "WAN port mode"
+      },
+      "wan_port_speed": {
+        "name": "WAN link speed"
+      },
+      "wifi_window": {
+        "name": "Wi-Fi hours"
+      },
+      "client_speed_rows": {
+        "name": "Clients in traffic table"
+      },
+      "client_speed_matched": {
+        "name": "Discovered clients with traffic records"
+      },
+      "client_speed_missing": {
+        "name": "Discovered clients without traffic records"
+      },
+      "client_speed_extra": {
+        "name": "Traffic records outside the client list"
+      }
+    },
+    "binary_sensor": {
+      "roaming_status": {
+        "name": "Roaming active"
+      },
+      "data_roaming": {
+        "name": "Data roaming enabled"
+      },
+      "data_usage_available": {
+        "name": "Mobile usage available"
+      },
+      "mobile_data": {
+        "name": "Mobile data enabled"
+      },
+      "cellular_backup_enabled": {
+        "name": "Cellular backup enabled"
+      },
+      "auto_unlock": {
+        "name": "SIM auto-unlock"
+      },
+      "auto_update": {
+        "name": "Automatic updates"
+      },
+      "backup_failed": {
+        "name": "Mobile backup failure"
+      },
+      "band2_4_auto_channel": {
+        "name": "2.4 GHz automatic channel"
+      },
+      "band2_4_auto_width": {
+        "name": "2.4 GHz automatic width"
+      },
+      "band5_1_auto_channel": {
+        "name": "5 (1) GHz automatic channel"
+      },
+      "band5_1_auto_width": {
+        "name": "5 (1) GHz automatic width"
+      },
+      "band5_2_auto_channel": {
+        "name": "5 (2) GHz automatic channel"
+      },
+      "band5_2_auto_width": {
+        "name": "5 (2) GHz automatic width"
+      },
+      "band5_auto_channel": {
+        "name": "5 GHz automatic channel"
+      },
+      "band5_auto_width": {
+        "name": "5 GHz automatic width"
+      },
+      "band6_1_auto_channel": {
+        "name": "6 (1) GHz automatic channel"
+      },
+      "band6_1_auto_width": {
+        "name": "6 (1) GHz automatic width"
+      },
+      "band6_2_auto_channel": {
+        "name": "6 (2) GHz automatic channel"
+      },
+      "band6_2_auto_width": {
+        "name": "6 (2) GHz automatic width"
+      },
+      "band6_auto_channel": {
+        "name": "6 GHz automatic channel"
+      },
+      "band6_auto_width": {
+        "name": "6 GHz automatic width"
+      },
+      "beamforming": {
+        "name": "Beamforming"
+      },
+      "data_limit_enabled": {
+        "name": "Data cutoff enabled"
+      },
+      "data_push_alert": {
+        "name": "Router data push alerts"
+      },
+      "data_sms_alert": {
+        "name": "Router data SMS alerts"
+      },
+      "failover_active": {
+        "name": "Mobile backup active"
+      },
+      "fast_roaming": {
+        "name": "Fast roaming"
+      },
+      "guest_isolation": {
+        "name": "Guest isolation"
+      },
+      "guest_limit": {
+        "name": "Guest bandwidth limit"
+      },
+      "guest_open": {
+        "name": "Guest Wi-Fi without password"
+      },
+      "guest_wifi": {
+        "name": "Guest Wi-Fi"
+      },
+      "infected_device_blocking": {
+        "name": "Block infected devices"
+      },
+      "internet": {
+        "name": "Internet"
+      },
+      "intrusion_prevention": {
+        "name": "Intrusion prevention"
+      },
+      "iot_protection": {
+        "name": "IoT protection"
+      },
+      "iot_wifi": {
+        "name": "IoT Wi-Fi"
+      },
+      "isolation": {
+        "name": "Client isolation"
+      },
+      "led": {
+        "name": "LEDs"
+      },
+      "main_wifi": {
+        "name": "Main Wi-Fi"
+      },
+      "mesh": {
+        "name": "Mesh steering"
+      },
+      "night": {
+        "name": "Night mode"
+      },
+      "online": {
+        "name": "Online"
+      },
+      "pin_lock": {
+        "name": "SIM PIN protection"
+      },
+      "priority": {
+        "name": "Priority"
+      },
+      "qos": {
+        "name": "QoS"
+      },
+      "reboot_schedule": {
+        "name": "Scheduled reboot"
+      },
+      "security_updating": {
+        "name": "Security update in progress"
+      },
+      "sms_ready": {
+        "name": "SMS alerts ready"
+      },
+      "speed_limit": {
+        "name": "Speed limit"
+      },
+      "update_available": {
+        "name": "Firmware update available"
+      },
+      "web_protection": {
+        "name": "Web protection"
+      },
+      "wifi_schedule": {
+        "name": "Wi-Fi schedule"
+      },
+      "wired": {
+        "name": "Wired backhaul"
+      },
+      "wired_lost": {
+        "name": "Wired internet loss"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh gateway"
+      },
+      "reset_warnings": {
+        "name": "Rearm data warnings"
+      }
+    },
+    "switch": {
+      "send_enabled": {
+        "name": "Allow sending SMS"
+      },
+      "internet_access": {
+        "name": "Internet access"
+      }
+    },
+    "notify": {
+      "sms": {
+        "name": "SMS alerts"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SMS alerts and router controls",
+        "description": "Set the recipient for enabled Deco SMS rules. Leave external SMS automations off to receive only selected alerts. Enabling them also allows direct SMS actions and notify calls, including ones targeting all entities. Carrier charges may apply. Use 0 for the normal mobile interval. Enable inbox monitoring through Reconfigure. Access switches can disconnect clients. They require both permissions.",
+        "data": {
+          "recipient": "Default recipient with country code",
+          "router_controls": "Allow experimental router changes from the admin panel",
+          "external_automations": "External SMS automations",
+          "inbox_seconds": "Separate inbox interval (0 or 60–3600 s)",
+          "offline_delay": "Offline delay after first absence (two complete polls required)",
+          "pause_mesh": "Pause local mesh and router monitoring",
+          "access_switches": "Allow admin internet access switches for monitored clients (requires router controls)",
+          "web_mode": "Local web readings for CPU, RAM and client traffic",
+          "satellite_mode": "CPU and RAM for a Deco satellite"
+        }
+      },
+      "web_confirm": {
+        "title": "Confirm local web access",
+        "description": "Deco SMS will use the saved owner password for read-only access over **{protocol}** to **{host}**. Signing in may disconnect another web administrator. For HTTPS, verify the router certificate’s SHA-256 fingerprint before continuing.\n\n`{fingerprint}`\n\nHTTP cannot verify server identity. Use HTTP only on a trusted LAN.",
+        "data": {
+          "confirm_web": "I have checked the connection and allow these readings"
+        }
+      },
+      "satellite": {
+        "title": "Select a Deco satellite",
+        "description": "Choose an online satellite identified by the gateway. Home Assistant will retrieve its HTTPS certificate before sign-in. This option supports one satellite at a time.",
+        "data": {
+          "satellite": "Deco satellite"
+        }
+      },
+      "satellite_confirm": {
+        "title": "Verify the satellite certificate",
+        "description": "Independently verify the satellite address **{host}** and its HTTPS certificate’s SHA-256 fingerprint.\n\n`{fingerprint}`\n\nIf you accept, Deco SMS will use the saved owner password to read CPU and RAM directly from this satellite. Signing in can disconnect another administrator. Cancel if you cannot verify the satellite.",
+        "data": {
+          "confirm_satellite": "I verified this satellite and allow HTTPS readings"
+        }
+      }
+    },
+    "error": {
+      "invalid_number": "Use 3 to 15 digits, optionally starting with +.",
+      "invalid_inbox_interval": "Use 0 or an interval from 60 to 3600 seconds.",
+      "web_unreachable": "Could not read the HTTPS certificate. Check whether this Deco supports HTTPS.",
+      "confirm_required": "Confirm the connection to enable web readings.",
+      "satellite_unavailable": "No online satellite has a verified local address. Check that mesh monitoring is active and wait for a complete network poll.",
+      "satellite_https": "The satellite certificate could not be read. Check whether this model supports HTTPS on port 443."
+    },
+    "abort": {
+      "web_changed": "The gateway changed. Reopen the options.",
+      "satellite_changed": "The satellite or gateway changed or is no longer available. Reopen options after the next poll."
+    }
+  },
+  "selector": {
+    "web_mode": {
+      "options": {
+        "off": "Off",
+        "https": "HTTPS with certificate pinning",
+        "http": "Legacy HTTP (trusted LAN only)"
+      }
+    },
+    "satellite_mode": {
+      "options": {
+        "off": "Off",
+        "keep": "Keep the selected satellite",
+        "setup": "Select and verify a satellite over HTTPS"
+      }
+    }
+  }
+}

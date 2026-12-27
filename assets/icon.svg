@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Local mesh messages</title>
+  <defs>
+    <linearGradient id="sky" x2="0.82" y2="1">
+      <stop stop-color="#155884"/>
+      <stop offset="1" stop-color="#10244c"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M56 12h144a52 52 0 0 1 52 52v96a52 52 0 0 1-52 52h-75l-57 37c-8 5-17 1-17-9v-28C24 209 4 188 4 160V64a52 52 0 0 1 52-52z"/>
+  <g fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M57 93v62q0 17 17 17h108q17 0 17-17V93"/>
+    <path d="m57 93 62 44q9 7 18 0l62-44"/>
+  </g>
+  <g fill="none" stroke="#57ebcc" stroke-width="16" stroke-linecap="round">
+    <path d="M79 67q49-40 98 0"/>
+    <path d="M103 90q25-20 50 0"/>
+  </g>
+  <circle cx="128" cy="107" r="9" fill="#57ebcc"/>
+</svg>

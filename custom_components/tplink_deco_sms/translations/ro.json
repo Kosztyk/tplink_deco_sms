@@ -1,0 +1,908 @@
+{
+  "title": "TP-Link Deco SMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectează unitatea Deco principală",
+        "description": "Introdu adresa IP locală a unității Deco care conține cartela SIM. Alege portul aplicației. Dacă portul 20001 a refuzat conexiunea, încearcă 22. Cheia SSH este verificată înainte de autentificare. Intervalul de actualizare poate fi între 60 și 3600 de secunde.",
+        "data": {
+          "host": "Adresa IP a unității principale",
+          "port": "Portul aplicației Deco (TCP)",
+          "poll_seconds": "Interval de actualizare"
+        }
+      },
+      "reconfigure": {
+        "title": "Conectează unitatea Deco principală",
+        "description": "Introdu adresa IP locală a unității Deco care conține cartela SIM. Alege portul aplicației. Dacă portul 20001 a refuzat conexiunea, încearcă 22. Cheia SSH este verificată înainte de autentificare. Intervalul de actualizare poate fi între 60 și 3600 de secunde.",
+        "data": {
+          "host": "Adresa IP a unității principale",
+          "port": "Portul aplicației Deco (TCP)",
+          "poll_seconds": "Interval de actualizare"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Conectează unitatea Deco principală",
+        "description": "Introdu adresa IP locală a unității Deco care conține cartela SIM. Alege portul aplicației. Dacă portul 20001 a refuzat conexiunea, încearcă 22. Cheia SSH este verificată înainte de autentificare. Intervalul de actualizare poate fi între 60 și 3600 de secunde.",
+        "data": {
+          "host": "Adresa IP a unității principale",
+          "port": "Portul aplicației Deco (TCP)",
+          "poll_seconds": "Interval de actualizare"
+        }
+      },
+      "credentials": {
+        "title": "Verifică unitatea Deco și autentifică-te",
+        "description": "Verifică dacă adresa **{host}** și portul TCP **{port}** aparțin unității tale Deco. Compară amprenta SHA-256 cu o copie de încredere înainte să confirmi.\n\n`{fingerprint}`\n\nFolosește adresa de e-mail și parola contului TP-Link ID al proprietarului. Home Assistant le salvează local pentru conectarea la router.\n\nEvenimentele încep după prima verificare a mesajelor. Trimite doar către numere de încredere. Administratorii pot citi la cerere mesajele primite și trimise.",
+        "data": {
+          "confirm_key": "Am verificat unitatea Deco și cheia sa",
+          "email": "E-mail TP-Link ID al proprietarului",
+          "password": "Parolă TP-Link ID",
+          "poll_inbox": "Verifică mesajele primite și generează evenimente SMS",
+          "event_content": "Include expeditorul și textul în evenimentele HA (pot fi înregistrate)",
+          "send_enabled": "Permite trimiterea de SMS-uri (se pot aplica tarife)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Conexiunea locală cu unitatea Deco s-a întrerupt. Verifică rețeaua și încearcă din nou.",
+      "invalid_host": "Introdu o adresă IPv4 privată, fără port sau URL.",
+      "invalid_auth": "Autentificare eșuată. Verifică e-mailul și parola proprietarului.",
+      "invalid_reply": "Routerul nu a returnat o listă validă de funcții TMP. Verifică modelul și versiunea de firmware.",
+      "verify_key": "Verifică amprenta cheii înainte de autentificare.",
+      "key_changed": "Cheia salvată este diferită. Verifică separat noua cheie înainte de a continua.",
+      "enable_inbox": "Activează verificarea mesajelor primite înainte de a include conținutul lor.",
+      "tcp_refused": "Conexiunea a fost refuzată pe portul TCP ales. Verifică IP-ul unității principale. Dacă ai ales 20001, încearcă 22.",
+      "tcp_unreachable": "Home Assistant nu are o rută de rețea către Deco. Verifică adresa IP locală, subrețeaua și izolarea dispozitivelor.",
+      "tcp_denied": "Home Assistant nu are permisiunea de a deschide conexiunea locală. Verifică regulile de rețea.",
+      "tcp_timeout": "Conexiunea TCP a expirat. Verifică adresa locală, regulile de firewall și izolarea dispozitivelor.",
+      "tcp_error": "Home Assistant nu a putut iniția conexiunea TCP. Verifică accesul local la unitatea principală.",
+      "ssh_banner": "Conexiunea TCP s-a stabilit, dar Deco nu a trimis un mesaj inițial SSH valid. Închide aplicația Deco și verifică portul ales.",
+      "ssh_closed": "Conexiunea SSH s-a închis înainte de verificarea cheii. Închide aplicația Deco și încearcă din nou.",
+      "ssh_timeout": "Negocierea SSH a început, dar timpul de așteptare a expirat. Închide aplicația Deco și încearcă din nou.",
+      "ssh_incompatible": "Deco și Home Assistant nu au găsit o versiune SSH sau algoritmi compatibili. Verifică versiunea de firmware.",
+      "ssh_negotiation": "Mesajul inițial SSH a sosit, dar negocierea a eșuat înainte de verificarea cheii. Verifică versiunea de firmware.",
+      "ssh_key": "Conexiunea SSH s-a închis înainte ca Home Assistant să poată citi cheia unității Deco.",
+      "ssh_client": "Clientul SSH local a întâmpinat o eroare la verificarea cheii. Verifică tipul erorii în jurnalul TP-Link Deco SMS.",
+      "tmp_tunnel": "Deco a acceptat autentificarea, dar nu a deschis canalul local al aplicației. Verifică portul și versiunea de firmware.",
+      "tmp_session": "Canalul aplicației s-a deschis, dar Deco nu a inițiat o sesiune TMP. Închide aplicația Deco și verifică versiunea de firmware."
+    },
+    "abort": {
+      "already_configured": "Această unitate Deco este deja configurată.",
+      "key_changed": "Cheia s-a schimbat în timpul configurării. Autentificarea a fost oprită. Verifică routerul înainte de a reîncepe."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "unread_messages": {
+        "name": "SMS-uri necitite"
+      },
+      "sim_status": {
+        "name": "Stare SIM",
+        "state": {
+          "ready": "Pregătit",
+          "no_sim": "SIM absent",
+          "pin_lock": "Necesită PIN",
+          "pin_verified": "PIN verificat",
+          "puk_lock": "Necesită PUK",
+          "blocked": "Blocat",
+          "unknown": "Necunoscut"
+        }
+      },
+      "operator": {
+        "name": "Operator mobil"
+      },
+      "network_type": {
+        "name": "Rețea mobilă"
+      },
+      "signal_strength": {
+        "name": "Semnal mobil"
+      },
+      "signal_strength_lte": {
+        "name": "Semnal LTE"
+      },
+      "sms_status": {
+        "name": "Acces SMS",
+        "state": {
+          "ok": "Disponibil",
+          "not_advertised": "Neraportat",
+          "locked": "Restricționat",
+          "unknown_version": "Versiune necunoscută",
+          "router_error": "Eroare router",
+          "invalid_response": "Răspuns invalid",
+          "connection_error": "Conexiune întreruptă"
+        }
+      },
+      "modem_status": {
+        "name": "Acces modem",
+        "state": {
+          "ok": "Disponibil",
+          "not_advertised": "Neraportat",
+          "locked": "Restricționat",
+          "unknown_version": "Versiune necunoscută",
+          "router_error": "Eroare router",
+          "invalid_response": "Răspuns invalid",
+          "connection_error": "Conexiune întreruptă"
+        }
+      },
+      "data_status": {
+        "name": "Acces la consumul de date",
+        "state": {
+          "ok": "Disponibil",
+          "not_advertised": "Neraportat",
+          "locked": "Restricționat",
+          "unknown_version": "Versiune necunoscută",
+          "router_error": "Eroare router",
+          "invalid_response": "Răspuns invalid",
+          "connection_error": "Conexiune întreruptă"
+        }
+      },
+      "data_usage": {
+        "name": "Date mobile consumate"
+      },
+      "data_allowance": {
+        "name": "Trafic mobil inclus"
+      },
+      "uplink_rate": {
+        "name": "Încărcare mobilă"
+      },
+      "downlink_rate": {
+        "name": "Descărcare mobilă"
+      },
+      "inbox_status": {
+        "name": "Monitorizare mesaje primite",
+        "state": {
+          "ok": "Disponibil",
+          "not_advertised": "Neraportat",
+          "locked": "Restricționat",
+          "unknown_version": "Versiune necunoscută",
+          "router_error": "Eroare router",
+          "invalid_response": "Răspuns invalid",
+          "unsupported": "Incompatibil",
+          "disabled": "Dezactivată",
+          "pending": "Se așteaptă prima verificare",
+          "connection_error": "Conexiune întreruptă"
+        }
+      },
+      "backup_status": {
+        "name": "Detectare conexiune de rezervă",
+        "state": {
+          "ok": "Profil detectat",
+          "disabled": "Dezactivată",
+          "no_list": "Lista profilurilor lipsește",
+          "no_profile": "Niciun profil mobil pentru acest mod",
+          "no_components": "Funcții neraportate",
+          "ambiguous": "Mai multe profiluri compatibile",
+          "invalid_response": "Răspuns nevalid",
+          "router_error": "Eroare router",
+          "connection_error": "Conexiune întreruptă"
+        }
+      },
+      "cellular_wan": {
+        "name": "Stare WAN mobil",
+        "state": {
+          "enabled": "Activat",
+          "disabled": "Dezactivat",
+          "offline": "Deconectat",
+          "stand_by": "În așteptare"
+        }
+      },
+      "ethernet_wan": {
+        "name": "Stare WAN Ethernet",
+        "state": {
+          "enabled": "Activat",
+          "disabled": "Dezactivat",
+          "offline": "Deconectat",
+          "stand_by": "În așteptare"
+        }
+      },
+      "node_count": {
+        "name": "Unități mesh"
+      },
+      "online_nodes": {
+        "name": "Unități online"
+      },
+      "tracked_clients": {
+        "name": "Clienți detectați online"
+      },
+      "main_clients": {
+        "name": "Clienți rețea principală"
+      },
+      "guest_clients": {
+        "name": "Clienți oaspeți"
+      },
+      "wired_clients": {
+        "name": "Clienți Ethernet"
+      },
+      "reported_clients": {
+        "name": "Clienți raportați"
+      },
+      "active_alerts": {
+        "name": "Alerte activate în curs"
+      },
+      "active_critical": {
+        "name": "Alerte critice în curs"
+      },
+      "active_info": {
+        "name": "Alerte informative în curs"
+      },
+      "active_unavailable": {
+        "name": "Alerte de indisponibilitate în curs"
+      },
+      "active_uplink": {
+        "name": "Conexiune activă"
+      },
+      "active_warning": {
+        "name": "Alerte de avertizare în curs"
+      },
+      "auto_update_window": {
+        "name": "Interval actualizări"
+      },
+      "backhaul": {
+        "name": "Legătură între unități"
+      },
+      "band2_4_advice": {
+        "name": "2,4 GHz recomandare"
+      },
+      "band2_4_channel": {
+        "name": "2,4 GHz canal"
+      },
+      "band2_4_clients": {
+        "name": "2,4 GHz clienți"
+      },
+      "band2_4_width": {
+        "name": "2,4 GHz lățime canal"
+      },
+      "band5_1_advice": {
+        "name": "5 (1) GHz recomandare"
+      },
+      "band5_1_channel": {
+        "name": "5 (1) GHz canal"
+      },
+      "band5_1_width": {
+        "name": "5 (1) GHz lățime canal"
+      },
+      "band5_2_advice": {
+        "name": "5 (2) GHz recomandare"
+      },
+      "band5_2_channel": {
+        "name": "5 (2) GHz canal"
+      },
+      "band5_2_width": {
+        "name": "5 (2) GHz lățime canal"
+      },
+      "band5_advice": {
+        "name": "5 GHz recomandare"
+      },
+      "band5_channel": {
+        "name": "5 GHz canal"
+      },
+      "band5_clients": {
+        "name": "5 GHz clienți"
+      },
+      "band5_width": {
+        "name": "5 GHz lățime canal"
+      },
+      "band6_1_advice": {
+        "name": "6 (1) GHz recomandare"
+      },
+      "band6_1_channel": {
+        "name": "6 (1) GHz canal"
+      },
+      "band6_1_width": {
+        "name": "6 (1) GHz lățime canal"
+      },
+      "band6_2_advice": {
+        "name": "6 (2) GHz recomandare"
+      },
+      "band6_2_channel": {
+        "name": "6 (2) GHz canal"
+      },
+      "band6_2_width": {
+        "name": "6 (2) GHz lățime canal"
+      },
+      "band6_advice": {
+        "name": "6 GHz recomandare"
+      },
+      "band6_channel": {
+        "name": "6 GHz canal"
+      },
+      "band6_clients": {
+        "name": "6 GHz clienți"
+      },
+      "band6_width": {
+        "name": "6 GHz lățime canal"
+      },
+      "band_selection": {
+        "name": "Selectare bandă"
+      },
+      "billing_day": {
+        "name": "Zi de facturare"
+      },
+      "billing_reset_date": {
+        "name": "Data estimată a resetării"
+      },
+      "blocked": {
+        "name": "Dispozitive blocate"
+      },
+      "carrier_selection": {
+        "name": "Selectare operator"
+      },
+      "cellular_seconds": {
+        "name": "Timp pe rețeaua mobilă"
+      },
+      "channel_advice": {
+        "name": "Recomandare canal"
+      },
+      "client_health": {
+        "name": "Integritatea listei de clienți"
+      },
+      "clients": {
+        "name": "Clienți conectați"
+      },
+      "clients_error": {
+        "name": "Ultima eroare clienți"
+      },
+      "clients_ms": {
+        "name": "Timp de răspuns clienți"
+      },
+      "clients_status": {
+        "name": "Stare citire clienți"
+      },
+      "clients_success": {
+        "name": "Ultima citire reușită clienți"
+      },
+      "clients_timeouts": {
+        "name": "Expirări timp de răspuns clienți"
+      },
+      "coverage_gap": {
+        "name": "Diferență de clienți"
+      },
+      "cpu": {
+        "name": "Utilizare procesor"
+      },
+      "cpu_average": {
+        "name": "Utilizare medie procesor"
+      },
+      "data_limit_mode": {
+        "name": "Tipul limitei de date"
+      },
+      "data_remaining": {
+        "name": "Date mobile rămase"
+      },
+      "data_used_percent": {
+        "name": "Trafic mobil consumat"
+      },
+      "data_warning_percent": {
+        "name": "Prag de avertizare router"
+      },
+      "detection_mode": {
+        "name": "Detectare întrerupere internet"
+      },
+      "dhcp_capacity": {
+        "name": "Capacitate DHCP"
+      },
+      "dhcp_in_use": {
+        "name": "Adrese DHCP utilizate"
+      },
+      "dhcp_leases": {
+        "name": "Alocări DHCP"
+      },
+      "dhcp_reservations": {
+        "name": "Rezervări DHCP"
+      },
+      "down": {
+        "name": "Descărcare"
+      },
+      "download_limit": {
+        "name": "Limită descărcare"
+      },
+      "enabled_alerts": {
+        "name": "Alerte activate"
+      },
+      "enabled_critical": {
+        "name": "Alerte critice activate"
+      },
+      "enabled_info": {
+        "name": "Alerte informative activate"
+      },
+      "enabled_unavailable": {
+        "name": "Alerte de indisponibilitate activate"
+      },
+      "enabled_warning": {
+        "name": "Alerte de avertizare activate"
+      },
+      "firmware": {
+        "name": "Firmware instalat"
+      },
+      "fixed_wan_port": {
+        "name": "Port WAN fix"
+      },
+      "guest_down": {
+        "name": "Limită descărcare oaspeți"
+      },
+      "guest_remaining": {
+        "name": "Timp rămas pentru oaspeți"
+      },
+      "guest_up": {
+        "name": "Limită încărcare oaspeți"
+      },
+      "hardware": {
+        "name": "Versiune hardware"
+      },
+      "inbox_total": {
+        "name": "Mesaje primite"
+      },
+      "iot_clients": {
+        "name": "Clienți IoT"
+      },
+      "last_inbox_check": {
+        "name": "Ultima verificare reușită a mesajelor primite"
+      },
+      "last_incident_time": {
+        "name": "Ultimul incident de securitate"
+      },
+      "last_seen": {
+        "name": "Ultima conectare observată"
+      },
+      "last_sms_reason": {
+        "name": "Motivul eșecului ultimului SMS"
+      },
+      "last_sms_result": {
+        "name": "Ultimul rezultat SMS"
+      },
+      "last_sms_time": {
+        "name": "Ora ultimului rezultat SMS"
+      },
+      "last_switch_time": {
+        "name": "Ultima schimbare a conexiunii"
+      },
+      "last_test_download": {
+        "name": "Descărcare la test"
+      },
+      "last_test_jitter": {
+        "name": "Variația latenței"
+      },
+      "last_test_latency": {
+        "name": "Latență la test"
+      },
+      "last_test_time": {
+        "name": "Ultimul test de viteză"
+      },
+      "last_test_upload": {
+        "name": "Încărcare la test"
+      },
+      "latest_firmware": {
+        "name": "Ultima versiune firmware"
+      },
+      "led_mode": {
+        "name": "Mod LED"
+      },
+      "led_window": {
+        "name": "Interval de noapte LED"
+      },
+      "link": {
+        "name": "Tip de conexiune"
+      },
+      "linked_wan_port": {
+        "name": "Port WAN conectat"
+      },
+      "lte_band": {
+        "name": "Benzi LTE active"
+      },
+      "lte_earfcn": {
+        "name": "Canal LTE EARFCN"
+      },
+      "lte_pci": {
+        "name": "ID fizic celulă LTE"
+      },
+      "memory": {
+        "name": "Utilizare memorie"
+      },
+      "memory_average": {
+        "name": "Utilizare medie memorie"
+      },
+      "mesh_source": {
+        "name": "Sursă date mesh"
+      },
+      "missing_alerts": {
+        "name": "Surse de alerte lipsă"
+      },
+      "network": {
+        "name": "Interfață de rețea"
+      },
+      "network_mode": {
+        "name": "Mod de rețea preferat"
+      },
+      "node": {
+        "name": "Unitate conectată"
+      },
+      "nodes_error": {
+        "name": "Ultima eroare unități"
+      },
+      "nodes_ms": {
+        "name": "Timp de răspuns unități"
+      },
+      "nodes_status": {
+        "name": "Stare citire unități"
+      },
+      "nodes_success": {
+        "name": "Ultima citire reușită unități"
+      },
+      "nodes_timeouts": {
+        "name": "Expirări timp de răspuns unități"
+      },
+      "operation_mode": {
+        "name": "Mod de funcționare"
+      },
+      "outbox_total": {
+        "name": "Mesaje în folderul Trimise"
+      },
+      "parent": {
+        "name": "Unitate părinte"
+      },
+      "pin_attempts": {
+        "name": "Încercări PIN rămase"
+      },
+      "preferred_band": {
+        "name": "Bandă preferată"
+      },
+      "preferred_node": {
+        "name": "Unitate preferată"
+      },
+      "primary_cell": {
+        "name": "Bandă LTE principală"
+      },
+      "priority_remaining": {
+        "name": "Prioritate rămasă"
+      },
+      "protected_days": {
+        "name": "Zile de protecție"
+      },
+      "qos_down": {
+        "name": "Descărcare QoS"
+      },
+      "qos_up": {
+        "name": "Încărcare QoS"
+      },
+      "quality": {
+        "name": "Stare canal"
+      },
+      "reboot_day": {
+        "name": "Zi repornire"
+      },
+      "reboot_repeat": {
+        "name": "Frecvență repornire"
+      },
+      "reboot_time": {
+        "name": "Oră repornire"
+      },
+      "router_errors": {
+        "name": "Erori citire router"
+      },
+      "router_observed": {
+        "name": "Ultima citire router"
+      },
+      "rsrp": {
+        "name": "RSRP"
+      },
+      "rsrq": {
+        "name": "RSRQ"
+      },
+      "rssi": {
+        "name": "RSSI"
+      },
+      "rx_rate": {
+        "name": "Viteză legătură de recepție"
+      },
+      "security_incidents": {
+        "name": "Incidente de securitate"
+      },
+      "selected_bands": {
+        "name": "Benzi selectate"
+      },
+      "signal_dbm": {
+        "name": "Semnal client"
+      },
+      "snr": {
+        "name": "SNR"
+      },
+      "tx_power": {
+        "name": "Putere de emisie"
+      },
+      "tx_rate": {
+        "name": "Viteză legătură de emisie"
+      },
+      "up": {
+        "name": "Încărcare"
+      },
+      "uplink_since": {
+        "name": "Conexiune observată din"
+      },
+      "uplink_source": {
+        "name": "Sursă stare conexiune"
+      },
+      "upload_limit": {
+        "name": "Limită încărcare"
+      },
+      "uptime": {
+        "name": "Timp de funcționare"
+      },
+      "wan_port_mode": {
+        "name": "Mod port WAN"
+      },
+      "wan_port_speed": {
+        "name": "Viteză legătură WAN"
+      },
+      "wifi_window": {
+        "name": "Interval Wi-Fi"
+      },
+      "client_speed_rows": {
+        "name": "Clienți în tabelul de trafic"
+      },
+      "client_speed_matched": {
+        "name": "Clienți descoperiți cu date de trafic"
+      },
+      "client_speed_missing": {
+        "name": "Clienți descoperiți fără date de trafic"
+      },
+      "client_speed_extra": {
+        "name": "Înregistrări de trafic din afara listei de clienți"
+      }
+    },
+    "binary_sensor": {
+      "roaming_status": {
+        "name": "Roaming activ"
+      },
+      "data_roaming": {
+        "name": "Roaming de date permis"
+      },
+      "data_usage_available": {
+        "name": "Consum de date disponibil"
+      },
+      "mobile_data": {
+        "name": "Date mobile activate"
+      },
+      "cellular_backup_enabled": {
+        "name": "Conexiune mobilă de rezervă activată"
+      },
+      "auto_unlock": {
+        "name": "Deblocare automată SIM"
+      },
+      "auto_update": {
+        "name": "Actualizări automate"
+      },
+      "backup_failed": {
+        "name": "Eroare conexiune de rezervă"
+      },
+      "band2_4_auto_channel": {
+        "name": "2,4 GHz canal automat"
+      },
+      "band2_4_auto_width": {
+        "name": "2,4 GHz lățime automată"
+      },
+      "band5_1_auto_channel": {
+        "name": "5 (1) GHz canal automat"
+      },
+      "band5_1_auto_width": {
+        "name": "5 (1) GHz lățime automată"
+      },
+      "band5_2_auto_channel": {
+        "name": "5 (2) GHz canal automat"
+      },
+      "band5_2_auto_width": {
+        "name": "5 (2) GHz lățime automată"
+      },
+      "band5_auto_channel": {
+        "name": "5 GHz canal automat"
+      },
+      "band5_auto_width": {
+        "name": "5 GHz lățime automată"
+      },
+      "band6_1_auto_channel": {
+        "name": "6 (1) GHz canal automat"
+      },
+      "band6_1_auto_width": {
+        "name": "6 (1) GHz lățime automată"
+      },
+      "band6_2_auto_channel": {
+        "name": "6 (2) GHz canal automat"
+      },
+      "band6_2_auto_width": {
+        "name": "6 (2) GHz lățime automată"
+      },
+      "band6_auto_channel": {
+        "name": "6 GHz canal automat"
+      },
+      "band6_auto_width": {
+        "name": "6 GHz lățime automată"
+      },
+      "beamforming": {
+        "name": "Beamforming"
+      },
+      "data_limit_enabled": {
+        "name": "Oprire la limita de date"
+      },
+      "data_push_alert": {
+        "name": "Alerte push pentru consum"
+      },
+      "data_sms_alert": {
+        "name": "Alerte SMS pentru consum"
+      },
+      "failover_active": {
+        "name": "Rezervă mobilă în uz"
+      },
+      "fast_roaming": {
+        "name": "Roaming rapid"
+      },
+      "guest_isolation": {
+        "name": "Izolarea oaspeților"
+      },
+      "guest_limit": {
+        "name": "Limită de viteză pentru oaspeți"
+      },
+      "guest_open": {
+        "name": "Wi-Fi oaspeți fără parolă"
+      },
+      "guest_wifi": {
+        "name": "Wi-Fi oaspeți"
+      },
+      "infected_device_blocking": {
+        "name": "Blocare dispozitive infectate"
+      },
+      "internet": {
+        "name": "Internet"
+      },
+      "intrusion_prevention": {
+        "name": "Prevenire intruziuni"
+      },
+      "iot_protection": {
+        "name": "Protecție IoT"
+      },
+      "iot_wifi": {
+        "name": "Wi-Fi IoT"
+      },
+      "isolation": {
+        "name": "Izolare client"
+      },
+      "led": {
+        "name": "LED-uri"
+      },
+      "main_wifi": {
+        "name": "Wi-Fi principal"
+      },
+      "mesh": {
+        "name": "Roaming mesh"
+      },
+      "night": {
+        "name": "Mod de noapte"
+      },
+      "online": {
+        "name": "Conectat"
+      },
+      "pin_lock": {
+        "name": "Protecție SIM prin PIN"
+      },
+      "priority": {
+        "name": "Prioritate"
+      },
+      "qos": {
+        "name": "QoS"
+      },
+      "reboot_schedule": {
+        "name": "Repornire programată"
+      },
+      "security_updating": {
+        "name": "Actualizare securitate în curs"
+      },
+      "sms_ready": {
+        "name": "Alerte SMS disponibile"
+      },
+      "speed_limit": {
+        "name": "Limită de viteză"
+      },
+      "update_available": {
+        "name": "Actualizare firmware disponibilă"
+      },
+      "web_protection": {
+        "name": "Protecție web"
+      },
+      "wifi_schedule": {
+        "name": "Program Wi-Fi"
+      },
+      "wired": {
+        "name": "Legătură prin cablu"
+      },
+      "wired_lost": {
+        "name": "Conexiune prin cablu întreruptă"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Actualizează routerul"
+      },
+      "reset_warnings": {
+        "name": "Reactivează avertizările de consum"
+      }
+    },
+    "switch": {
+      "send_enabled": {
+        "name": "Permite trimiterea de SMS-uri"
+      },
+      "internet_access": {
+        "name": "Acces la internet"
+      }
+    },
+    "notify": {
+      "sms": {
+        "name": "Alerte SMS"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alerte SMS și comenzi pentru router",
+        "description": "Alege destinatarul regulilor active din Deco SMS. Lasă automatizările externe oprite pentru a primi doar alertele selectate. Dacă le activezi, acțiunile SMS și notificările externe pot utiliza cartela separat și pot genera costuri. Intervalul 0 urmează verificarea mobilă. Monitorizarea se activează din Reconfigurează. Comutatoarele de acces pot deconecta clienții. Sunt necesare ambele permisiuni.",
+        "data": {
+          "recipient": "Destinatar implicit cu prefix internațional",
+          "router_controls": "Permite modificări experimentale din panoul de administrare",
+          "external_automations": "Automatizări SMS externe",
+          "inbox_seconds": "Interval SMS separat (0 sau 60–3600 s)",
+          "offline_delay": "Întârziere deconectare după prima absență (două citiri complete)",
+          "pause_mesh": "Suspendă monitorizarea mesh și a routerului",
+          "access_switches": "Comutatoare de acces la internet pentru clienți monitorizați (necesită controlul routerului)",
+          "web_mode": "Citire locală web pentru CPU, RAM și traficul clienților",
+          "satellite_mode": "CPU și RAM pentru un satelit Deco"
+        }
+      },
+      "web_confirm": {
+        "title": "Confirmă accesul web local",
+        "description": "Deco SMS va folosi parola proprietarului pentru a citi date de la **{protocol}** pe **{host}**. Autentificarea poate închide o altă sesiune de administrare. Pentru HTTPS, verifică amprenta SHA-256 a certificatului routerului înainte de a continua.\n\n`{fingerprint}`\n\nHTTP nu verifică identitatea serverului. Folosește HTTP numai într-o rețea locală de încredere.",
+        "data": {
+          "confirm_web": "Am verificat conexiunea și permit citirea datelor"
+        }
+      },
+      "satellite": {
+        "title": "Alege satelitul Deco",
+        "description": "Alege un satelit online identificat de router. Home Assistant va verifica certificatul HTTPS al acestuia înainte de autentificare. Poți monitoriza un singur satelit prin această opțiune.",
+        "data": {
+          "satellite": "Satelit Deco"
+        }
+      },
+      "satellite_confirm": {
+        "title": "Verifică certificatul satelitului",
+        "description": "Verifică independent adresa **{host}** și amprenta SHA-256 a certificatului HTTPS al satelitului.\n\n`{fingerprint}`\n\nDacă accepți, Deco SMS va folosi parola proprietarului pentru a citi CPU și RAM direct de pe acest satelit. Conectarea poate închide o altă sesiune de administrare. Dacă nu poți verifica identitatea satelitului, anulează.",
+        "data": {
+          "confirm_satellite": "Am verificat satelitul și permit citirea datelor prin HTTPS"
+        }
+      }
+    },
+    "error": {
+      "invalid_number": "Folosește între 3 și 15 cifre, opțional cu + la început.",
+      "invalid_inbox_interval": "Folosește 0 sau 60–3600 secunde.",
+      "web_unreachable": "Certificatul HTTPS nu a putut fi citit. Verifică dacă routerul permite HTTPS.",
+      "confirm_required": "Confirmă conexiunea pentru a activa citirea datelor.",
+      "satellite_unavailable": "Nu există sateliți online cu o adresă locală verificabilă. Verifică dacă monitorizarea este activă și așteaptă o citire completă a rețelei.",
+      "satellite_https": "Certificatul satelitului nu a putut fi citit. Verifică dacă satelitul acceptă HTTPS pe portul 443."
+    },
+    "abort": {
+      "web_changed": "Routerul s-a schimbat. Redeschide opțiunile.",
+      "satellite_changed": "Satelitul sau routerul s-a schimbat ori nu mai este disponibil. Redeschide opțiunile după următoarea citire."
+    }
+  },
+  "selector": {
+    "web_mode": {
+      "options": {
+        "off": "Dezactivat",
+        "https": "HTTPS cu certificat verificat",
+        "http": "HTTP pentru modele mai vechi (doar în LAN de încredere)"
+      }
+    },
+    "satellite_mode": {
+      "options": {
+        "off": "Dezactivat",
+        "keep": "Păstrează satelitul selectat",
+        "setup": "Alege și verifică un satelit prin HTTPS"
+      }
+    }
+  }
+}

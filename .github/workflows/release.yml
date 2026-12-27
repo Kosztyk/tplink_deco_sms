@@ -1,0 +1,50 @@
+name: Publish stable release
+
+on:
+  workflow_run:
+    workflows: ["Validate integration"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Kosztyk/tplink_deco_sms' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_commit.message, 'Release v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish-stable
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Verify the tested commit and release identity
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -er .version custom_components/tplink_deco_sms/manifest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git log -1 --format=%s)" = "Release v$version"
+          test "$(git rev-parse HEAD)" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Build the tested install ZIP
+        run: |
+          python3 scripts/package.py
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Publish the stable tag, archive and digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/*-install.zip dist/SHA256SUMS \
+            --target "$(git rev-parse HEAD)" --title "TP-Link Deco SMS $TAG" \
+            --notes-file CHANGELOG.md --latest

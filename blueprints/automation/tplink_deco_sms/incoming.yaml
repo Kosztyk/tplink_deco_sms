@@ -1,0 +1,24 @@
+blueprint:
+  name: Deco SMS • Incoming message
+  description: Show a local Home Assistant notification when the selected Deco receives a new SMS. No message content is copied.
+  domain: automation
+  input:
+    gateway:
+      name: Deco SMS gateway
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+triggers:
+  - trigger: event
+    event_type: tplink_deco_sms_received
+    event_data:
+      entry_id: !input gateway
+actions:
+  - action: persistent_notification.create
+    data:
+      notification_id: deco_sms_incoming
+      title: Deco SMS
+      message: A new message arrived on the Deco SIM. Open Deco SMS to read it.
+mode: queued
+trace:
+  stored_traces: 0

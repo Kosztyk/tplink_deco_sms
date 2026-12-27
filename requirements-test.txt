@@ -1,0 +1,5 @@
+homeassistant==2026.12.3
+home-assistant-frontend==20261125.7
+paramiko==4.0.0
+tplink-deco-api==2.2.0
+ruff==0.17.8

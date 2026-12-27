@@ -1,0 +1,93 @@
+blueprint:
+  name: Deco SMS • Selected Home Assistant notification
+  description: >
+    Watch one specific persistent notification ID. Preview or send a fixed message when it is added.
+    Updates, dismissals and unrelated alerts are ignored. Notification contents are never forwarded.
+  domain: automation
+  homeassistant:
+    min_version: "2025.1.0"
+  input:
+    notification_id:
+      name: Persistent notification ID
+      description: Enter the exact stable ID from the action that creates this notification. This is different from the displayed title.
+      selector:
+        text: {}
+    gateway:
+      name: Deco SMS gateway
+      description: Choose the integration entry for the Deco containing your SIM.
+      selector:
+        config_entry:
+          integration: tplink_deco_sms
+    message:
+      name: SMS text
+      description: Use a short, fixed message. Keep it within one SMS segment. Do not include passwords or verification codes.
+      selector:
+        text: {}
+    recipient:
+      name: Recipient
+      description: Enter one mobile number including its country code, e.g. +40 followed by the number without its initial zero. Leave empty for preview.
+      default: ""
+      selector:
+        text:
+          type: tel
+    live_send:
+      name: Send real SMS
+      description: Off shows a local preview. Turn on only after checking the recipient and enabling sending in the integration. Carrier charges may apply.
+      default: false
+      selector:
+        boolean: {}
+mode: single
+max_exceeded: silent
+trace:
+  stored_traces: 0
+variables:
+  live: !input live_send
+  phone: !input recipient
+  alert_text: !input message
+  sms_result: {}
+  chosen_id: !input notification_id
+triggers:
+  - trigger: persistent_notification
+    notification_id: !input notification_id
+    update_type: added
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger is defined and trigger.platform == 'persistent_notification'
+         and chosen_id is string and chosen_id | trim | length > 0
+         and chosen_id not in ['deco_sms_alert_preview', 'deco_sms_alert_problem']
+         and trigger.notification.notification_id == chosen_id }}
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ not live }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: deco_sms_alert_preview
+          title: Deco SMS preview
+          message: "Preview only. No SMS was sent. {{ alert_text }}"
+      - stop: Preview finished
+  - if:
+      - condition: template
+        value_template: "{{ phone is string and phone | trim | length > 0 and alert_text is string and alert_text | trim | length > 0 }}"
+    then:
+      - action: tplink_deco_sms.send_sms
+        data:
+          entry_id: !input gateway
+          to: !input recipient
+          message: !input message
+        response_variable: sms_result
+        continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ sms_result is not defined or sms_result is not mapping or sms_result.get('status') != 'sent' }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: deco_sms_alert_problem
+          title: Deco SMS could not confirm submission
+          message: >
+            {{ this.attributes.friendly_name | default('Deco alert') }} returned
+            {{ sms_result.get('status', 'no result') if sms_result is defined and sms_result is mapping else 'no result' }}.
+            Check the recipient, permissions and Sent folder before considering a retry.
