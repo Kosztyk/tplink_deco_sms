@@ -69,6 +69,7 @@ def scenario(browser, width):
         )
         assert not errors, errors
 
+    page.locator(".unit-card").first.click()
     click("SMS")
     check_layout("inbox")
     click("Older")
@@ -126,6 +127,7 @@ def scenario(browser, width):
     assert len(writes()) == 3
     page.get_by_text("No messages here").wait_for()
     page.evaluate("()=>{fail=true;inbox=[2];init()}")
+    page.locator(".unit-card").first.click()
     click("SMS")
     page.locator(".message").click()
     page.get_by_text("Deco could not confirm", exact=False).wait_for()
@@ -135,12 +137,14 @@ def scenario(browser, width):
     page.locator(".message").click()
     assert len(writes()) == 4
     page.evaluate("()=>{supported=false;init()}")
+    page.locator(".unit-card").first.click()
     click("SMS")
     assert page.get_by_text("Mark all as read", exact=True).count() == 0
     page.locator(".message").click()
     assert page.get_by_text("Delete SMS", exact=True).count() == 0
     assert len(writes()) == 4
     page.evaluate("()=>{supported=true;init('ro')}")
+    page.locator(".unit-card").first.click()
     click("SMS")
     click("Marchează toate ca citite")
     check_layout("confirm-ro")

@@ -2,8 +2,8 @@
 
 Read shapes follow Deco Android 3.8.145 DeviceListResult, ClientListResult and
 their resource and speed beans. Opcode reference: mthsg/pydeco, opcodes.py.
-The published snapshot excludes raw identities and addresses. A caller may
-collect current satellite endpoints separately for private, pinned web reads.
+The published snapshot excludes raw identities and addresses. Separate private
+outputs support pinned satellite reads and the admin-only node address view.
 """
 
 from __future__ import annotations
@@ -630,6 +630,35 @@ def _satellite_hosts(nodes, raw_nodes):
     }
 
 
+def _node_addresses(nodes, raw_nodes):
+    """Only direct node MACs from this authenticated list, never inferred addresses."""
+    addresses = {}
+    identities = Counter(key.casefold() for key in nodes)
+    for key, row in raw_nodes.items():
+        values = set()
+        for field in ("mac", "device_mac"):
+            if field not in row:
+                continue
+            raw = row[field]
+            if not isinstance(raw, str) or not _MAC.fullmatch(raw):
+                values.add(None)
+                continue
+            compact = raw.replace("-", "").replace(":", "").upper()
+            if compact == "000000000000" or int(compact[:2], 16) & 1:
+                values.add(None)
+                continue
+            values.add(":".join(compact[i : i + 2] for i in range(0, 12, 2)))
+        addresses[key] = values
+    counts = Counter(value for values in addresses.values() for value in values)
+    return {
+        nodes[key]["id"]: value
+        for key, values in addresses.items()
+        if len(values) == 1 and identities[key.casefold()] == 1
+        for value in values
+        if value and counts[value] == 1
+    }
+
+
 def read(
     client,
     components,
@@ -637,10 +666,13 @@ def read(
     skip_resources=False,
     skip_resource_stats=False,
     satellite_targets=None,
+    node_addresses=None,
 ):
     """Read mesh and clients in the existing authenticated mobile session."""
     if satellite_targets is not None:
         satellite_targets.clear()
+    if node_addresses is not None:
+        node_addresses.clear()
     counts = dict.fromkeys(_COUNTS)
     out = {
         "available": False,
@@ -780,10 +812,9 @@ def read(
     out["reported"] = counts["reported_clients"]
     out["transport_interrupted"] = reader.broken
     out["available"] = out["nodes_status"] == "ok" or out["clients_status"] == "ok"
-    if (
-        satellite_targets is not None
-        and out["nodes_status"] == "ok"
-        and not reader.broken
-    ):
-        satellite_targets.update(_satellite_hosts(nodes, raw_nodes))
+    if out["nodes_status"] == "ok" and not reader.broken:
+        if satellite_targets is not None:
+            satellite_targets.update(_satellite_hosts(nodes, raw_nodes))
+        if node_addresses is not None:
+            node_addresses.update(_node_addresses(nodes, raw_nodes))
     return out

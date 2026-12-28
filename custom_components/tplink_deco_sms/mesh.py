@@ -64,8 +64,11 @@ def read(
     skip_resources=False,
     skip_resource_stats=False,
     satellite_targets=None,
+    node_addresses=None,
 ):
     """Called in the existing worker, after critical SMS and cellular reads."""
+    if node_addresses is not None:
+        node_addresses.clear()
     if paused:
         data["mesh"] = {"source": "paused"}
         return
@@ -77,6 +80,7 @@ def read(
             skip_resources=skip_resources,
             skip_resource_stats=skip_resource_stats,
             satellite_targets=satellite_targets,
+            node_addresses=node_addresses,
         )
     except Exception as exc:  # noqa: BLE001 - contain optional parser failures without leaking private data
         _LOGGER.warning("Local mesh read failed (%s)", type(exc).__name__)

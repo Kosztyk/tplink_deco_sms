@@ -147,6 +147,17 @@ class SessionRecovery(unittest.TestCase):
             (self.mesh["clients"][1]["down"], self.mesh["clients"][1]["up"]), (0, 2)
         )
 
+    def test_traffic_renewal_timeout_is_distinct_from_a_slow_table(self):
+        self.prime()
+        self.one.request.side_effect = [METRICS, ApiError(-1)]
+        self.two.login.side_effect = TimeoutError("private-session")
+        report = self.poll()
+        self.assert_recovery(report, "traffic", "timeout")
+        self.assertEqual(report["traffic_timeout_stage"], "login")
+        self.assertEqual(report["performance"], "ok")
+        self.assertEqual(self.mesh["traffic_coverage"]["both"], 1)
+        self.two.request.assert_not_called()
+
     def test_repeated_minus_one_cannot_loop_or_invent_fresh_rates(self):
         self.prime()
         self.one.request.side_effect = [METRICS, ApiError(-1)]
@@ -335,7 +346,7 @@ class SessionRecovery(unittest.TestCase):
         self.one.request.side_effect = request
         conn.getresponse.side_effect = headers
         report = self.poll()
-        self.assertEqual(waits, [10, 15, 4])
+        self.assertEqual(waits, [10, 22, 11])
         self.assertEqual(report["performance_timeout_seconds"], 10)
         self.assertEqual(
             (report["performance_ms"], report["traffic_ms"]), (10000, 17000)

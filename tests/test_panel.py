@@ -93,6 +93,7 @@ with sync_playwright() as pw:
                 "(name)=>calls.filter(c=>c.service===name).length", service
             )
 
+        page.locator(".unit-card").first.click()
         page.get_by_text("Network overview").wait_for()
         assert count("get_sms") == count("router_info") == count("send_sms") == 0
         page.get_by_text("Polling health", exact=True).wait_for()
@@ -260,15 +261,18 @@ with sync_playwright() as pw:
         assert page.get_by_role("button", name="New message", exact=True).is_enabled()
         assert count("send_sms") == 1
         page.evaluate("()=>{missing=true;controls=false;init(true,'en')}")
+        page.locator(".unit-card").first.click()
         snap("missing")
         click("Router")
         click("Read router details")
         assert page.get_by_text("Turn LEDs off").count() == 0
         page.evaluate("""()=>{missing=false;data.mesh.web={status:'partial',checked:1800000000,
           login:'reused',login_ms:0,performance:'ok',performance_ms:235.21,
-          traffic:'timeout',traffic_ms:15008.22,traffic_timeout_seconds:15,traffic_limit_seconds:18,
+          traffic:'timeout',traffic_ms:22008.22,traffic_timeout_stage:'headers',
+          traffic_connect_timeout_seconds:15,traffic_timeout_seconds:22,traffic_limit_seconds:25,
           satellites:'router_error',satellites_code:12,satellites_ms:1220,
           satellites_checked:1800000120};init(true,'en')}""")
+        page.locator(".unit-card").first.click()
         page.get_by_text("Satellite web access", exact=True).wait_for()
         click("Router")
         table = page.get_by_role("table", name="Web checks")
@@ -279,15 +283,20 @@ with sync_playwright() as pw:
             "Available",
             "235 ms",
             "Timed out",
-            "15.01 s",
+            "22.01 s",
             "Router error · 12",
             "1.22 s",
         ]
         assert table.locator(".warn").count() == 2
         page.get_by_text(
-            "Traffic limits · 15 s per wait · 18 s total", exact=True
+            "Traffic limits · Connect and send up to 15 s each · 22 s per read wait · 25 s total per request",
+            exact=True,
         ).wait_for()
-        page.get_by_text("The performance check succeeded.", exact=False).wait_for()
+        page.get_by_text(
+            "The client traffic check timed out while waiting for response headers. "
+            "Native readings are preserved. The next eligible poll will check for missing rates.",
+            exact=True,
+        ).wait_for()
         checks.get_by_text("Last main Deco check", exact=True).wait_for()
         checks.get_by_text("Last satellite check", exact=True).wait_for()
         assert checks.locator(".line b").last.inner_text() == page.evaluate(
@@ -295,9 +304,33 @@ with sync_playwright() as pw:
         )
         table.evaluate("el=>el.scrollIntoView({block:'center'})")
         snap("web-timeout")
+        page.evaluate("()=>init(true,'ro')")
+        page.locator(".unit-card").first.click()
+        click("Router")
+        page.get_by_text(
+            "Verificarea traficului clienților a expirat în așteptarea antetelor răspunsului. "
+            "Valorile citite direct de la Deco se păstrează. Vitezele lipsă vor fi verificate la următoarea interogare eligibilă.",
+            exact=True,
+        ).wait_for()
+        page.get_by_text(
+            "Limite pentru trafic · Conectare și trimitere de cel mult 15 s fiecare · 22 s la fiecare citire · 25 s în total pe cerere",
+            exact=True,
+        ).wait_for()
+        snap("web-timeout-ro")
+        # Older diagnostics have no stage or separate connection limit.
+        page.evaluate("""()=>{Object.assign(data.mesh.web,{traffic_timeout_stage:undefined,
+          traffic_connect_timeout_seconds:undefined,traffic_ms:15008.22,
+          traffic_timeout_seconds:15,traffic_limit_seconds:18});init(true,'en')}""")
+        page.locator(".unit-card").first.click()
+        click("Router")
+        page.get_by_text(
+            "Traffic limits · 15 s per read wait · 18 s total per request", exact=True
+        ).wait_for()
+        page.get_by_text("The client traffic check timed out.", exact=False).wait_for()
         page.evaluate("""()=>{Object.assign(data.mesh.web,{login:'ok',login_ms:1380,
           traffic:'http_error',traffic_code:503,traffic_ms:1970,satellites:'no_data',
           satellites_code:'private payload',satellites_ms:undefined});init(true,'ro')}""")
+        page.locator(".unit-card").first.click()
         click("Router")
         table = page.get_by_role("table", name="Verificări web")
         table.wait_for()
@@ -318,6 +351,7 @@ with sync_playwright() as pw:
         snap("web-error-ro")
         page.evaluate("""()=>{data.mesh.web={status:'off',satellites:'address_changed',
           satellites_checked:1800000120};init(true,'en')}""")
+        page.locator(".unit-card").first.click()
         page.get_by_text("Address changed", exact=True).wait_for()
         click("Router")
         page.get_by_text("Last satellite check", exact=True).wait_for()
@@ -335,6 +369,7 @@ with sync_playwright() as pw:
         snap("satellite-only")
         page.evaluate("""()=>{data.mesh.web={status:'ok',performance:'ok',traffic:'ok',
           satellites:'certificate_changed',satellites_checked:1800000120};init(true,'ro')}""")
+        page.locator(".unit-card").first.click()
         click("Router")
         page.get_by_text("Ultima verificare a satelitului", exact=True).wait_for()
         page.get_by_text(
@@ -350,6 +385,7 @@ with sync_playwright() as pw:
         page.evaluate("""()=>{missing=false;data.mesh.web={status:'certificate_changed',checked:1800000000,
           performance:'unavailable',traffic:'skipped'}; data.router_health.router_cached_fields=['guest_open'];
           init(true,'ro')}""")
+        page.locator(".unit-card").first.click()
         page.get_by_text("Certificatul s-a schimbat", exact=True).wait_for()
         snap("ro")
         click("Clienți")
@@ -369,6 +405,7 @@ with sync_playwright() as pw:
           data.router_health={router_state:'fresh',firmware_cached:false,
           router_checked:1800000000,firmware_checked:1800000000,router_cached_fields:null};
           init(true,'en')}""")
+        page.locator(".unit-card").first.click()
         click("Router")
         page.get_by_text("To enable read-only web checks", exact=False).wait_for()
         assert page.get_by_text("Last web check", exact=True).count() == 0
@@ -391,6 +428,7 @@ with sync_playwright() as pw:
             satellite_recovery:'auth_failed',satellite_recovery_ms:2100,
             satellite_recovery_phase:'performance',satellite_recovery_trigger_code:-1};
           init(true,'en')}""")
+        page.locator(".unit-card").first.click()
         page.get_by_text("Clients with cached rates", exact=True).wait_for()
         stamps = page.locator("time.cached")
         assert stamps.evaluate_all(
@@ -471,6 +509,7 @@ with sync_playwright() as pw:
           recovery_phase:'performance',satellite_recovery:'ok',satellites:'ok',
           satellite_performance:'ok',performance:'ok',status:'ok'
         });init(true,'ro')}""")
+        page.locator(".unit-card").first.click()
         page.get_by_text("Clienți cu viteze memorate", exact=True).wait_for()
         assert stamps.count() == 4
         assert all(t.startswith("Memorat · ") for t in stamps.all_text_contents())

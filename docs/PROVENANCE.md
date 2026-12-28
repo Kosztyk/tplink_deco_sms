@@ -1,4 +1,22 @@
-# Source and interoperability review for 0.1.0
+# Source and interoperability review
+
+## Changes in 0.1.4
+
+This update changes the existing local web traffic reader, diagnostics and panel. The regression fixtures use synthetic client data and simulated socket delays. No new dependencies, endpoints, credentials, certificates or assets are included.
+
+## Changes in 0.1.3
+
+The changes build on 0.1.2. The discovery editor and diagnostics use local Home Assistant data. Per-gateway references use the Python standard library. The release adds no external services, dependencies, assets, router calls or credentials. The new tests use simulated devices and a temporary Home Assistant configuration.
+
+## Changes in 0.1.2
+
+This update builds on the 0.1.1 source. Discovery uses Home Assistant state and registry data. The optional administrator view reads unit addresses already returned by local mesh polling. The unit cards use original inline SVG illustrations. They load no external assets and contain no vendor product photos. There are no new transport dependencies, credentials or certificates. Browser and upgrade fixtures use synthetic data.
+
+## Changes in 0.1.1
+
+This update starts from [v0.1.0](https://github.com/Kosztyk/tplink_deco_sms/tree/v0.1.0). The new local discovery and system event modules use Home Assistant's entity registry, state machine, repair registry and persistent notification callbacks. Test entities and event data are synthetic. The update adds no router protocol code, third-party packages, device credentials or dashboard exports. The original review below applies to the unchanged transport.
+
+## Review of 0.1.0
 
 **Finding.** The review identified one bundled third-party implementation, the MIT-licensed pydeco transport. The integration uses two separately installed Python packages. No additional uncredited implementation or embedded TP-Link credential was identified in the material reviewed. The Android app informed parts of the protocol mapping. The historical record has limits, described below.
 

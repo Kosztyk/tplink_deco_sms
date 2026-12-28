@@ -904,5 +904,25 @@
         "setup": "Select and verify a satellite over HTTPS"
       }
     }
+  },
+  "exceptions": {
+    "discovery_devices_changed": {
+      "message": "The new device list changed. Check the latest list before marking it reviewed."
+    },
+    "discovery_filters_changed": {
+      "message": "Discovery filters changed in another session. Review the saved filters before saving again."
+    },
+    "discovery_invalid_exclusions": {
+      "message": "Select each exclusion from the list once."
+    },
+    "discovery_invalid_filters": {
+      "message": "Check the discovery settings. Use on or off for switches and a whole number from 1 to 365 for days."
+    },
+    "discovery_invalid_request": {
+      "message": "Reopen discovery and try again with a current preview and the required fields."
+    },
+    "discovery_selection_missing": {
+      "message": "A selected exclusion is no longer available. Deselect it or wait for the source to return."
+    }
   }
 }

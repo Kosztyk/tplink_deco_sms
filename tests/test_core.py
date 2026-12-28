@@ -169,6 +169,8 @@ async def standalone_test(hass, entry, action, owner, user):
 
     from homeassistant.exceptions import Unauthorized
 
+    from custom_components.tplink_deco_sms import api, diagnostics
+
     assert not hass.config_entries.async_entries("tplink_deco")
     registry = er.async_get(hass)
 
@@ -188,6 +190,34 @@ async def standalone_test(hass, entry, action, owner, user):
     assert state("sms_ready", "binary_sensor") == "off"
     assert state("dhcp_leases") == "2"
     assert state("node_" + "b" * 24 + "_online", "binary_sensor") == "on"
+    co = entry.runtime_data
+    addresses = {"a" * 24: "02:11:22:33:44:A0", "b" * 24: "02:11:22:33:44:B0"}
+    original = api.fetch
+
+    def addressed_fetch(*args, **kwargs):
+        result = original(*args, **kwargs)
+        kwargs["monitor"].keywords["node_addresses"].update(addresses)
+        return result
+
+    with patch.object(api, "fetch", addressed_fetch):
+        await co.async_refresh()
+
+    handler, schema = hass.data["websocket_api"][DOMAIN + "/node_addresses"]
+    message = {"id": 91, "type": DOMAIN + "/node_addresses", "entry_id": entry.entry_id}
+    with patch.object(co, "execute", side_effect=AssertionError("Extra router read")):
+        con = Mock(user=user)
+        try:
+            handler(hass, con, schema(message))
+        except Unauthorized:
+            pass
+        con.send_result.assert_not_called()
+        con = Mock(user=owner)
+        handler(hass, con, schema({**message, "entry_id": "missing"}))
+        con.send_error.assert_called_once()
+        con.send_result.assert_not_called()
+        handler(hass, con, schema(message))
+        con.send_result.assert_called_once_with(91, {"addresses": addresses})
+
     info = await action(DOMAIN, "get_overview", {"entry_id": entry.entry_id})
     assert info["mesh"]["available"]
     assert info["mesh"]["clients"][0]["link"] == "band5"
@@ -234,12 +264,31 @@ async def standalone_test(hass, entry, action, owner, user):
         pass
     else:
         raise AssertionError("Non-admin access change")
+    hass.states.async_set("vacuum.existing_robot", "docked")
     rules = await action(DOMAIN, "list_alerts", {"entry_id": entry.entry_id})
+    # First discovery sets a baseline without labelling the whole home as new.
+    assert rules["discovery"]["devices"]
+    assert not any(d["new"] for d in rules["discovery"]["devices"])
     local = [r for r in rules["rules"] if r["condition"] == "local"]
     assert len(local) >= 18 and not any(r["enabled"] for r in local)
     assert any(r["id"] == "d_away_" + ident for r in local)
+    persisted = json.dumps(
+        [
+            info,
+            rules,
+            await diagnostics.async_get_config_entry_diagnostics(hass, entry),
+            co.data,
+            co.monitor.export(),
+            entry.options,
+            [(s.state, dict(s.attributes)) for s in hass.states.async_all()],
+        ],
+        default=str,
+    )
+    assert all(value not in persisted for value in addresses.values())
+    assert co.node_addresses() == addresses
     hass.config_entries.async_update_entry(entry, options={**opts, "pause_mesh": True})
     await hass.async_block_till_done()
+    assert not co._node_addresses and not co.node_addresses()
     assert state("mesh_source") == "paused"
     assert state("reported_clients") == "unavailable"
     assert state("client_" + ident + "_presence", "device_tracker") == "unavailable"
@@ -247,6 +296,7 @@ async def standalone_test(hass, entry, action, owner, user):
     hass.config_entries.async_update_entry(entry, options=opts)
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
+    assert not co.node_addresses()
     assert state("mesh_source") == "standalone"
     assert state("client_" + ident + "_presence", "device_tracker") == "home"
     for prefix in ("away", "return", "roam"):
@@ -755,6 +805,513 @@ async def verify_alerts(hass, entry, action, calls, owner, user, entities):
     )
     await verify_offline_timing(hass, entry, action, calls, user, publish)
     return key, len(calls)
+
+
+async def verify_discovered_alerts(hass, entry, action, calls, user):
+    """Use Core's event dispatchers, states, registry and services with a mock modem."""
+    from homeassistant.components import persistent_notification as pn
+    from homeassistant.helpers import issue_registry as ir
+
+    gateway = {"entry_id": entry.entry_id}
+    engine = entry.runtime_data.alerts
+    prior = dict(engine.enabled)
+    count = len(calls)
+    smoke = "binary_sensor.discovery_smoke"
+    temp = "sensor.discovery_temperature"
+
+    async def settle():
+        await hass.async_block_till_done()
+        await asyncio.sleep(0.04)
+        await hass.async_block_till_done()
+
+    async def read():
+        return (await action(DOMAIN, "list_alerts", gateway))["rules"]
+
+    async def edit(key, operation, **kwargs):
+        return (
+            await action(
+                DOMAIN,
+                "set_alert",
+                {**gateway, "id": key, "operation": operation, **kwargs},
+            )
+        )["rules"]
+
+    async def toggle(key, on=True):
+        return await edit(key, "toggle", enabled=on)
+
+    # Discovery works without the optional dashboard. Existing enabled settings
+    # remain local and untouched if its source disappears and returns.
+    manager = hass.data.pop("floorplan_alert_manager")
+    hass.states.async_set(
+        smoke, "off", {"device_class": "smoke", "friendly_name": "Sample alarm"}
+    )
+    temp_attrs = {"device_class": "temperature", "unit_of_measurement": "°C"}
+    hass.states.async_set(temp, "18", temp_attrs)
+    rows = await read()
+    assert not any(r["source"] == "floorplan" and not r["missing"] for r in rows)
+    auto = [r for r in rows if r["source"] == "discovery"]
+    assert not any(r["enabled"] for r in auto)
+    alarm = next(
+        r for r in auto if r["entity_id"] == smoke and r["category"] == "safety"
+    )
+    hot = next(r for r in auto if r["entity_id"] == temp and r["condition"] == "above")
+    assert alarm["severity"] == "critical" and alarm["hold_seconds"] == 0
+    assert {r["value"] for r in auto if r["category"] == "system"} == {
+        "repairs",
+        "notifications",
+    }
+    hass.data["floorplan_alert_manager"] = manager
+    assert prior == engine.enabled and len(calls) == count
+
+    # An unmodified equivalent is omitted. If a manager is added later,
+    # an explicitly enabled matching manager rule takes priority.
+    entry.runtime_data.last_send = None
+    await edit(alarm["id"], "toggle", enabled=True, preview=alarm["preview"])
+    duplicate = {
+        "entity": smoke,
+        "kind": "on",
+        "severity": "critical",
+        "label": "Original smoke rule",
+    }
+    manager.rules.append(duplicate)
+    fp = next(
+        r
+        for r in await read()
+        if r["entity_id"] == smoke and r["source"] == "floorplan"
+    )
+    rows = await toggle(fp["id"])
+    assert next(r for r in rows if r["id"] == alarm["id"])["shadowed"]
+    hass.states.async_set(smoke, "on", {"device_class": "smoke"})
+    await settle()
+    assert len(calls) == count and alarm["id"] not in engine.pending
+    floor = "sensor.floorplan_alert_manager"
+    hass.states.async_set(floor, "1", {"alerts": [{"id": smoke + "|on"}]})
+    await settle()
+    assert len(calls) == count + 1 and calls[-1][0][-1] == fp["message"]
+    count = len(calls)
+    await toggle(alarm["id"], False)
+    assert not any(r["id"] == alarm["id"] for r in await read())
+    await toggle(fp["id"], False)
+    manager.rules.remove(duplicate)
+    hass.states.async_set(floor, "0", {"alerts": []})
+    await settle()
+
+    # Controller permissions and fixed content with re-confirmation.
+    params = {
+        "message": "Check temperature",
+        "value": "26",
+        "severity": "critical",
+        "hold_seconds": 0,
+        "cooldown_minutes": 2,
+    }
+    try:
+        await action(
+            DOMAIN,
+            "set_alert",
+            {**gateway, "operation": "configure", "rule": params, "id": hot["id"]},
+            who=user,
+        )
+    except HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("Non-admin could configure discovery")
+    await toggle(hot["id"])
+    await edit(hot["id"], "configure", rule=params)
+    assert hot["id"] not in engine.enabled
+    hass.states.async_set(temp, "27", temp_attrs)
+    await toggle(hot["id"])
+    await settle()
+    assert len(calls) == count
+    entry.runtime_data.last_send = None
+    hass.states.async_set(temp, "26", temp_attrs)
+    await settle()
+    hass.states.async_set(temp, "27", temp_attrs)
+    await settle()
+    assert len(calls) == count + 1 and calls[-1][0][-1] == params["message"]
+    count = len(calls)
+    assert all(engine.enabled[k] == r for k, r in prior.items())
+    print(
+        "Automatic discovery without a dashboard, Floor Plan priority, permissions and threshold edge OK"
+    )
+
+    # Persistent notifications use the public callback, without sending
+    # notification IDs, titles or bodies. Exclude our own error/preview notices.
+    secret = "private fixture payload"
+    key = "h_notifications"
+    pn.async_create(hass, secret, notification_id="private_test_original")
+    await settle()
+    await edit(key, "timing", rule={"hold_seconds": 60, "cooldown_minutes": 1})
+    await toggle(key)
+    pn.async_create(hass, secret, notification_id="private_test_original")
+    pn.async_create(hass, secret, notification_id="deco_sms_alert_preview")
+    pn.async_create(hass, secret, notification_id="deco_bulk_mock")
+    entry.runtime_data.notice(secret)
+    await settle()
+    assert key not in engine.pending
+    pn.async_create(hass, secret, notification_id="private_test_delayed")
+    await settle()
+    assert key in engine.pending
+    pn.async_dismiss(hass, "private_test_delayed")
+    await settle()
+    assert key not in engine.pending and len(calls) == count
+    await edit(key, "timing", rule={})
+    entry.runtime_data.last_send = None
+    pn.async_create(hass, secret, notification_id="private_test_ok")
+    await settle()
+    assert (
+        len(calls) == count + 1 and calls[-1][0][-1] == engine.enabled[key]["message"]
+    )
+    assert secret not in calls[-1][0][-1]
+    await toggle(key, False)
+    count = len(calls)
+    print("Core notifications, dismissal, self-notice suppression and fixed SMS OK")
+
+    def repair(domain, issue_id):
+        ir.async_create_issue(
+            hass,
+            domain,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test",
+            translation_placeholders={"details": secret},
+        )
+
+    key = "h_repairs"
+    repair("sample", "private_test_existing")
+    await settle()
+    await edit(key, "timing", rule={"hold_seconds": 30, "cooldown_minutes": 1})
+    await toggle(key)
+    repair("sample", "private_test_existing")
+    repair(DOMAIN, "private_test_self")
+    await settle()
+    assert key not in engine.pending
+    repair("sample", "private_test_one")
+    repair("sample", "private_test_two")
+    await settle()
+    assert key in engine.pending
+    ir.async_delete_issue(hass, "sample", "private_test_one")
+    await settle()
+    assert key in engine.pending
+    ir.async_ignore_issue(hass, "sample", "private_test_two", True)
+    await settle()
+    assert key not in engine.pending and len(calls) == count
+    await edit(key, "timing", rule={})
+    entry.runtime_data.last_send = None
+    repair("sample", "private_test_new")
+    await settle()
+    assert (
+        len(calls) == count + 1 and calls[-1][0][-1] == engine.enabled[key]["message"]
+    )
+    assert secret not in calls[-1][0][-1]
+    assert all(
+        marker not in json.dumps(engine.snapshot())
+        for marker in (secret, "private_test_")
+    )
+    await toggle(key, False)
+    assert not engine._system_listeners
+    print(
+        "Core repairs, grouping, ignored and removed issues, no stored event details OK"
+    )
+    return hot["id"]
+
+
+async def verify_discovery_filters(hass, entry, action, calls, user):
+    """Run discovery through Core's real entity, device and area registries."""
+    from time import time
+
+    from homeassistant.config_entries import SOURCE_IGNORE
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+
+    gateway = {"entry_id": entry.entry_id}
+    engine = entry.runtime_data.alerts
+    armed = dict(engine.enabled)
+    sent = len(calls)
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    studio = ar.async_get(hass).async_get_or_create("Test studio")
+    loft = ar.async_get(hass).async_get_or_create("Test loft")
+
+    async def read():
+        return await action(DOMAIN, "list_alerts", gateway)
+
+    def update(current, operation, **extra):
+        return {
+            **gateway,
+            "operation": operation,
+            "preview": current["discovery"]["revision"],
+            **extra,
+        }
+
+    async def reject(payload, **kwargs):
+        try:
+            await action(DOMAIN, "set_alert", payload, **kwargs)
+        except HomeAssistantError:
+            return
+        raise AssertionError("Unexpected discovery change")
+
+    async def apply(current, **fields):
+        settings = {**defaults, **fields} if fields else {}
+        return await action(
+            DOMAIN, "set_alert", update(current, "filters", rule=settings)
+        )
+
+    def suggestions(current):
+        return {
+            r["entity_id"]: r
+            for r in current["rules"]
+            if r["source"] == "discovery" and r["condition"] != "system"
+        }
+
+    def new_devices(current):
+        return {d["id"] for d in current["discovery"]["devices"] if d["new"]}
+
+    # Ignored config entries let us register independent synthetic providers
+    # without setting up any additional integration or network connection.
+    async def provider(domain):
+        cfg = ConfigEntry(
+            domain=domain,
+            version=1,
+            minor_version=1,
+            source=SOURCE_IGNORE,
+            unique_id=domain,
+            data={},
+            options={},
+            title=domain,
+            subentries_data=(),
+            discovery_keys=MappingProxyType({}),
+        )
+        await hass.config_entries.async_add(cfg)
+        return cfg
+
+    def register(cfg, slug, serial):
+        device = devices.async_get_or_create(
+            config_entry_id=cfg.entry_id,
+            identifiers={(cfg.domain, "fixture_id_" + slug)},
+            name="Identical name",
+            manufacturer="Sample Devices",
+            model="Example",
+            serial_number=serial,
+        )
+        entity = registry.async_get_or_create(
+            "binary_sensor",
+            cfg.domain,
+            "private_fixture_" + slug,
+            suggested_object_id=slug,
+            original_name="Problem",
+            has_entity_name=True,
+            config_entry=cfg,
+            device_id=device.id,
+        )
+        hass.states.async_set(entity.entity_id, "off", {"device_class": "problem"})
+        return entity
+
+    current = await read()
+    defaults = current["discovery"]["settings"]
+    assert defaults == {
+        "filter_media": True,
+        "hide_unavailable": False,
+        "unavailable_days": 7,
+        "integrations": [],
+        "devices": [],
+        "areas": [],
+        "entities": [],
+    }
+    current = await action(DOMAIN, "set_alert", update(current, "review"))
+    assert not new_devices(current)
+    local, other = await provider("fixture_lan"), await provider("fixture_cloud")
+    serial = "AB19347XZ"
+    first = register(local, "studio_local", serial)
+    second = register(other, "studio_cloud", serial)
+    separate = register(local, "separate_unit", "CZ81654YG")
+    assert first.device_id != second.device_id
+    for row in (first, second):
+        devices.async_update_device(row.device_id, area_id=studio.id)
+    registry.async_update_entity(second.entity_id, area_id=loft.id)
+    await hass.async_block_till_done()
+    # A user reviewing an old list must not mark new arrivals as seen.
+    await reject(update(current, "review"))
+    current = await read()
+    rows = suggestions(current)
+    a, b, c = first.entity_id, second.entity_id, separate.entity_id
+    group = rows[a]["device_key"]
+    assert rows[b]["device_key"] == group != rows[c]["device_key"]
+    assert new_devices(current) == {group, rows[c]["device_key"]}
+    shared = next(d for d in current["discovery"]["devices"] if d["id"] == group)
+    assert len(shared["integrations"]) == 2
+    assert not any(
+        r["enabled"] for r in current["rules"] if r["entity_id"] in (a, b, c)
+    )
+    for private in (serial, "private_fixture_", "fixture_id_"):
+        assert private not in json.dumps(current)
+        assert private not in json.dumps(engine.snapshot())
+    choices = current["discovery"]["choices"]
+    for field, expected in {
+        "devices": {first.device_id, second.device_id, separate.device_id},
+        "entities": {a, b, c},
+        "integrations": {local.domain, other.domain},
+        "areas": {studio.id, loft.id},
+    }.items():
+        assert expected <= {x["id"] for x in choices[field]}
+    for operation, extra in (
+        ("review", {}),
+        ("filters", {"rule": {**defaults, "areas": [studio.id]}}),
+    ):
+        await reject(update(current, operation, **extra), who=user)
+        await reject(update(current, operation, **extra), who=None)
+        await reject(update(current, operation, enabled=True, **extra))
+    for bad in (
+        {"unavailable_days": 0},
+        {"unavailable_days": True},
+        {"unavailable_days": 366},
+        {"recipient": PHONE},
+    ):
+        await reject(update(current, "filters", rule={**defaults, **bad}))
+    assert (await read())["discovery"] == current["discovery"]
+    stale = update(current, "filters", rule={})
+    for settings, visible in (
+        ({"integrations": [local.domain]}, {b}),
+        ({"devices": [second.device_id]}, {a, c}),
+        ({"entities": [c]}, {a, b}),
+        ({"areas": [studio.id]}, {b, c}),
+        ({"areas": [loft.id]}, {a, c}),
+    ):
+        current = await apply(current, **settings)
+        assert set(suggestions(current)) & {a, b, c} == visible
+        assert current["discovery"]["hidden"]["excluded"] > 0
+    await reject(stale)
+    # A review covers only visible device groups. Temporarily excluding a
+    # new device must not implicitly mark that device as reviewed.
+    current = await apply(current, entities=[c])
+    assert new_devices(current) == {group}
+    current = await action(DOMAIN, "set_alert", update(current, "review"))
+    assert not new_devices(current)
+    current = await apply(current)
+    assert set(suggestions(current)) >= {a, b, c}
+    assert current["discovery"]["settings"] == defaults
+    assert new_devices(current) == {rows[c]["device_key"]}
+    print(
+        "Registry identity, cross-integration grouping, privacy, permissions and exclusion scopes OK"
+    )
+
+    virtual = "media_player.test_airplay"
+    offline = "media_player.test_stale"
+    playing = "media_player.test_receiver"
+    old, recent = "camera.test_old", "camera.test_recent"
+    hass.states.async_set(virtual, "idle", {"friendly_name": "Test AirPlay"})
+    hass.states.async_set(offline, "unavailable")
+    hass.states.async_set(playing, "playing")
+    hass.states.async_set(old, "unavailable", timestamp=time() - 9 * 86400)
+    hass.states.async_set(recent, "unavailable")
+    current = await read()
+    assert set(suggestions(current)) & {virtual, offline, playing, old, recent} == {
+        playing,
+        old,
+        recent,
+    }
+    assert current["discovery"]["hidden"]["media"] >= 2
+    # The original 0.1.2 failure: a player changes state after the editor opens.
+    # The filter operation must succeed without acknowledging arriving devices.
+    stale_review = update(current, "review")
+    hass.states.async_set(playing, "unavailable")
+    newcomer = "camera.arriving_during_edit"
+    hass.states.async_set(newcomer, "idle")
+    current = await apply(current, entities=[recent])
+    assert recent not in suggestions(current)
+    assert suggestions(current)[newcomer]["device_key"] in new_devices(current)
+    await reject(stale_review)
+    assert (await read())["discovery"] == current["discovery"]
+    hass.states.async_set(playing, "playing")
+    print(
+        "Unrelated state and registry changes allow a filter save without reviewing new devices OK"
+    )
+    current = await apply(current, filter_media=False, hide_unavailable=True)
+    assert set(suggestions(current)) & {virtual, offline, playing, old, recent} == {
+        virtual,
+        offline,
+        playing,
+        recent,
+    }
+    assert current["discovery"]["hidden"]["unavailable"] >= 1
+    current = await apply(current, hide_unavailable=True, unavailable_days=10)
+    assert old in suggestions(current)
+
+    # A real media player can disappear after approval. Its offline alert must
+    # stay visible and keep its existing deadline even when filters change.
+    player = suggestions(current)[playing]
+    target = {**gateway, "operation": "toggle", "id": player["id"]}
+    await action(
+        DOMAIN, "set_alert", {**target, "enabled": True, "preview": player["preview"]}
+    )
+    hass.states.async_set(playing, "unavailable")
+    await hass.async_block_till_done()
+    current = await read()
+    timer = suggestions(current)[playing]["pending"]
+    assert timer and timer["due_at"] - timer["triggered_at"] == 15
+    current = await apply(current, entities=[playing])
+    assert suggestions(current)[playing]["pending"] == timer
+    from custom_components.tplink_deco_sms import diagnostics
+
+    snapshot = json.dumps(engine.snapshot(), sort_keys=True)
+    detail = (await diagnostics.async_get_config_entry_diagnostics(hass, entry))[
+        "alerts"
+    ]
+    assert snapshot == json.dumps(engine.snapshot(), sort_keys=True)
+    selected = next(
+        row
+        for row in detail["rules"]
+        if row["diagnostic_ref"] == player["diagnostic_ref"]
+    )
+    assert selected["enabled"] and selected["pending"] and selected["active"]
+    assert selected["hold_seconds"] == 15 and not selected["source_missing"]
+    assert detail["summary"]["enabled_alerts"] == len(engine.enabled)
+    assert detail["discovery"]["protected"] >= 1
+    for private in (
+        playing,
+        player["id"],
+        player["message"],
+        engine.snapshot()["diagnostic_key"],
+        PHONE,
+    ):
+        assert private not in json.dumps(detail)
+    print(
+        "Read-only alert diagnostics, protected player, private reference and pending delay OK"
+    )
+    hass.states.async_set(playing, "playing")
+    await hass.async_block_till_done()
+    assert not engine.pending
+    current = await action(DOMAIN, "set_alert", {**target, "enabled": False})
+    assert playing not in suggestions(current)
+
+    # The existing temperature override and Floor Plan offline switch stay
+    # armed. Their unconfigured sibling suggestions can still be excluded.
+    protected = ["sensor.discovery_temperature", "vacuum.robot_fixture"]
+    current = await apply(current, entities=protected)
+    assert current["discovery"]["protected"] >= 1
+    saved = [r for r in current["rules"] if r["entity_id"] in protected]
+    assert len(saved) == 2 and all(r["enabled"] and not r["missing"] for r in saved)
+    assert {r["source"] for r in saved} == {"floorplan", "discovery"}
+    assert engine.enabled == armed and not engine.pending
+    assert len(calls) == sent
+    # A device detected after the review must remain new across two reloads.
+    reviewed = await action(DOMAIN, "set_alert", update(current, "review"))
+    assert not new_devices(reviewed)
+    # Adding a second provider for an already reviewed device should not
+    # introduce a new device or make two successive read-only scans disagree.
+    alias = register(other, "same_unit_again", "CZ81654YG")
+    current = await read()
+    assert not new_devices(current)
+    assert suggestions(current)[alias.entity_id]["device_key"] == rows[c]["device_key"]
+    assert (await read())["discovery"]["revision"] == current["discovery"]["revision"]
+    extra = register(local, "after_review", "Z87413KER")
+    current = await read()
+    key = suggestions(current)[extra.entity_id]["device_key"]
+    assert new_devices(current) == {key}
+    print(
+        "Media filtering, unavailable duration, saved alert protection and explicit review OK"
+    )
+    return current["discovery"]["settings"], key
 
 
 async def run(hass, version):
@@ -1286,6 +1843,11 @@ async def run(hass, version):
         saved_key, total_sends = await verify_alerts(
             hass, entry, action, calls, owner, user, entities
         )
+        discovery_id = await verify_discovered_alerts(hass, entry, action, calls, user)
+        filters, unreviewed = await verify_discovery_filters(
+            hass, entry, action, calls, user
+        )
+        total_sends = len(calls)
         await action("switch", "turn_off", target, response=False)
         await hass.async_block_till_done()
         assert state("sms") == "unavailable"
@@ -1306,8 +1868,14 @@ async def run(hass, version):
     assert len(received) == 1
     if current:
         listing = await action(DOMAIN, "list_alerts", {"entry_id": entry.entry_id})
+        catalog = listing["discovery"]
+        assert catalog["settings"] == filters
+        assert {d["id"] for d in catalog["devices"] if d["new"]} == {unreviewed}
         assert any(r["id"] == saved_key and r["enabled"] for r in listing["rules"])
         assert listing["history"] and len(calls) == total_sends
+        saved = next(r for r in listing["rules"] if r["id"] == discovery_id)
+        assert saved["enabled"] and saved["overridden"] and saved["value"] == "26"
+        assert saved["message"] == "Check temperature" and saved["pending"] is None
         offline = next(r for r in listing["rules"] if r["name"] == "Robot offline")
         assert offline["enabled"] and offline["timing_overridden"]
         assert (offline["hold_seconds"], offline["cooldown_minutes"]) == (1, 3)

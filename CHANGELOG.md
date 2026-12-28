@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.4 · Slow web client traffic responses
+
+- Allow 22 seconds per response read within a 25-second request budget for the optional web client list. The previous limits were 15 and 18 seconds. Connecting and sending still allow up to 15 seconds each.
+- Show the timeout stage in **Router → Diagnostic checks** and downloaded diagnostics. A slow table can still time out. Native readings remain current and incomplete tables are discarded until the next eligible poll.
+- Keep the 10-second CPU/RAM limit, primary client polling, sequential node reads and SMS alert settings unchanged. There are no new router requests or configuration steps.
+- Test slow 97-client responses, partial results and recovery on the next poll.
+
+## 0.1.3 · Discovery editing and alert diagnostics
+
+- Save exclusions while unrelated devices appear, disappear or change availability. A change to the devices under review still requires a fresh confirmation.
+- Keep unsaved selections, search text and day limits in the open dialog during automatic refreshes. Review concurrent filter changes explicitly before saving.
+- Explain missing sources, conflicting edits, outdated requests and invalid filters in English and Romanian.
+- Show enabled discovery rules and active availability conditions separately. Verify Floor Plan selections, delays, cooldowns, pending alerts and filtered suggestions in downloaded diagnostics.
+- Search for a rule by its gateway-specific diagnostic reference. Downloads leave the discovery baseline and review status unchanged.
+
+## 0.1.2 · Deco units and alert discovery
+
+- Open the existing six tabs from a main Deco or satellite card. Overview puts the selected unit first. Administrators can briefly display reported MAC addresses.
+- Filter unavailable and virtual media players by default. Optionally hide long outages and exclude integrations, devices, entities or areas per gateway.
+- Group matching devices across integrations while keeping separate rules. Show newly detected devices after the initial scan and let administrators mark them reviewed.
+- Keep enabled or edited suggestions visible. Preserve Floor Plan rules, custom rules, alert timings and history. No new suggestion enables SMS automatically.
+- Add English and Romanian controls, mobile layouts and tests for upgrades, permissions and privacy.
+
+## 0.1.1 · Automatic alert discovery
+
+- Discover local safety, water, security, battery, climate, appliance, availability and Home Assistant system alerts without a dashboard. New suggestions are disabled by default.
+- Search and filter the English or Romanian panel. Edit a suggested rule's severity, message, timing and supported thresholds. Restore defaults or adjust timing alone. The administrator action `set_alert` now supports `configure`.
+- Preserve existing Floor Plan rule IDs, switches, delays, cooldowns and history. Give an enabled manager rule priority over an equivalent discovery condition.
+- Check the reviewed settings when enabling a suggestion from the panel. Skip stale readings, replacement entities, changed measurement units and reconnects to an existing alarm. Cancel pending messages on recovery, dismissal, edits or shutdown.
+- Group pending notifications or repairs by event type. Send only the approved text and exclude the integration's own notices and repairs.
+
+Back up Home Assistant, replace the integration directory, restart and refresh the browser. Keep the existing entry. See the [operator guide](custom_components/tplink_deco_sms/README.md#automatic-alert-discovery).
+
 ## 0.1.0 · First stable release
 
 TP-Link Deco SMS connects Home Assistant directly to a compatible Deco cellular gateway. The reference model is the X20-4G. Capabilities depend on firmware, network mode, SIM and permissions.

@@ -111,6 +111,10 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
         self.satellite = web.Reader()
         self._satellite_targets = {}
         self._satellite_observed = 0
+        self._pending_addresses = None
+        self._node_addresses = {}
+        self._address_deadline = 0
+        self._cancel_addresses = None
         self.seen = deque(maxlen=256)
         self.anchor = None
         self._backup_wan = True
@@ -136,9 +140,61 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
         self.web.cancel()
         self.satellite.cancel()
         self._satellite_targets.clear()
+        self.clear_node_addresses()
         self.cancel_client_retry()
         self.setup_inbox_timer()
         await super().async_shutdown()
+
+    @callback
+    def clear_node_addresses(self):
+        """Invalidate the last display and discard any worker still in flight."""
+        self._pending_addresses = None
+        self._node_addresses.clear()
+        self._address_deadline = 0
+        if self._cancel_addresses is not None:
+            self._cancel_addresses()
+            self._cancel_addresses = None
+
+    @callback
+    def node_addresses(self):
+        """Only for the administrator's explicit request. Never refresh the router."""
+        if self._node_addresses and (
+            self.closing
+            or self.hass.is_stopping
+            or not self.last_update_success
+            or self.monitor.stale
+            or self.config_entry.options.get("pause_mesh")
+            or (self.data or {}).get("nodes_status") != "ok"
+            or monotonic() >= self._address_deadline
+        ):
+            self.clear_node_addresses()
+        return dict(self._node_addresses)
+
+    @callback
+    def _remember_addresses(self, addresses, snapshot):
+        if (
+            not addresses
+            or self.hass.is_stopping
+            or self.config_entry.options.get("pause_mesh")
+            or snapshot.get("nodes_status") != "ok"
+            or snapshot["mesh"].get("transport_interrupted")
+        ):
+            return
+        current = snapshot["node_rows"]
+        self._node_addresses = {k: v for k, v in addresses.items() if k in current}
+        if not self._node_addresses:
+            return
+        ttl = self.config_entry.data.get(CONF_INTERVAL, DEFAULT_INTERVAL) + 60
+        self._address_deadline = monotonic() + ttl
+
+        @callback
+        def expire(_now):
+            if self._cancel_addresses is cancel:
+                self._cancel_addresses = None
+                self.clear_node_addresses()
+
+        cancel = async_call_later(self.hass, ttl, expire)
+        self._cancel_addresses = cancel
 
     @callback
     def clear_telemetry(self):
@@ -321,6 +377,7 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
                 monitor=partial(
                     mesh.read,
                     satellite_targets=discovered,
+                    node_addresses=self._pending_addresses,
                     paused=self.config_entry.options.get("pause_mesh") is True,
                     diagnostics=self.monitor.router_due(time()),
                     skip_resources="resources" in self.monitor.resource_rejections,
@@ -452,6 +509,11 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
     async def _async_update_data(self):
         # A manual or scheduled update supersedes a pending early poll.
         self.cancel_client_retry()
+        self.clear_node_addresses()
+        # The worker may finish after pause, unload or cancellation. Only accept
+        # its separate output after the matching snapshot has been validated.
+        conf = self.config_entry.data
+        addresses = self._pending_addresses = {}
         try:
             snapshot = await self._refresh_gateway()
         except (ConfigEntryAuthFailed, UpdateFailed):
@@ -468,6 +530,10 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
             if hasattr(self, "alerts"):
                 self.alerts.observe()
             raise
+        finally:
+            current_poll = self._pending_addresses is addresses
+            if current_poll:
+                self._pending_addresses = None
         if self.closing:
             return snapshot
         self.monitor.accept(snapshot, int(time()))
@@ -493,6 +559,8 @@ class DecoCoordinator(DataUpdateCoordinator[dict]):
                 self.notice(
                     "The SIM, mobile backup or SMS gateway is unavailable. Check Deco SMS → Cellular."
                 )
+        if current_poll and conf == self.config_entry.data:
+            self._remember_addresses(addresses, snapshot)
         return snapshot
 
     async def _refresh_gateway(self):

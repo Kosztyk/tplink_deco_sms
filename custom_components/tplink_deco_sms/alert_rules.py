@@ -523,3 +523,57 @@ def match(rule, state):
 
 def watch(rule):
     return FLOOR if rule["source"] == "floorplan" else rule["entity_id"]
+
+
+def configure(rule, payload):
+    """Allow only presentation, numeric thresholds and timing for discovered rules."""
+    numeric = rule["condition"] in ("above", "below")
+    fields = _TIMING_FIELDS | {"severity", "message"}
+    if numeric:
+        fields.add("value")
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise ServiceValidationError("Provide the settings for this alert only.")
+    if payload["severity"] not in LEVELS:
+        raise ServiceValidationError("Invalid severity.")
+    settings = timing({key: payload[key] for key in _TIMING_FIELDS})
+    try:
+        api.validate_sms("000", payload["message"])
+    except ValueError:
+        raise ServiceValidationError("Enter a single SMS segment.") from None
+    content = {"severity": payload["severity"], "message": payload["message"]}
+    if numeric:
+        val = _text(payload["value"], 100)
+        limit = _number(val)
+        if limit is None or rule.get("unit") == "%" and not 0 <= limit <= 100:
+            raise ServiceValidationError("Check the threshold and its unit.")
+        content["value"] = val
+    return content, settings
+
+
+def floor_triggers(definitions):
+    """Index comparable, direct Floor Plan triggers without altering manager IDs."""
+    triggers = set()
+    for rule in definitions:
+        if rule["source"] != "floorplan":
+            continue
+        entity = rule["entity_id"]
+        predicate = rule["value"].removeprefix(entity + "|")
+        kind, _, args = predicate.partition(":")
+        if kind in ("above", "below"):
+            if (value := _number(args)) is not None:
+                triggers.add((entity, kind, value))
+        elif kind in ("state", "equals"):
+            for state in args.split(","):
+                triggers.add((entity, "equals", state))
+        elif not args:
+            triggers.add((entity, "equals", kind))
+    return triggers
+
+
+def covered(rule, triggers):
+    if rule["source"] != "discovery" or rule["condition"] == "system":
+        return False
+    value = rule["value"]
+    if rule["condition"] in ("above", "below"):
+        value = _number(value)
+    return (rule["entity_id"], rule["condition"], value) in triggers

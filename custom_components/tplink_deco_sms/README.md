@@ -1,4 +1,4 @@
-# TP-Link Deco SMS · Operator guide
+# TP-Link Deco SMS · Operator guide for v0.1.4
 
 This unofficial Home Assistant integration runs locally and independently of `tplink_deco`. TP-Link and Deco are trademarks of their respective owners. TP-Link does not sponsor or endorse this project. Use only on networks you are authorized to administer.
 
@@ -10,16 +10,22 @@ Home Assistant Core 2026.12 or later and Python 3.14 are the supported baseline 
 
 Install the integration folder as above, restart Core and use **Settings → Devices & services → Add integration → TP-Link Deco SMS**. Home Assistant installs Paramiko and, on supported installations, the web API library when first required. Allow access to the package index during installation. Supply the SIM gateway’s private IPv4 address, its local app port (22 or 20001) and a 60–3600 second refresh interval. Verify the displayed SSH fingerprint before submitting owner credentials. Keep management ports private. If setup fails, check the selected address, port and LAN access from Home Assistant. Close competing Deco app sessions. Verify a changed key independently. Repeated failed sign-ins can lock the account.
 
-## Upgrade from a beta
+## Upgrade from v0.1.3 or earlier
 
-1. Back up Home Assistant. Replace only `/config/custom_components/tplink_deco_sms/` with the matching folder in the install ZIP. Check that `manifest.json` is directly inside it and shows `0.1.0`. The top-level `blueprints` folder is optional.
+1. Back up Home Assistant. Install v0.1.4 through HACS when available or replace only `/config/custom_components/tplink_deco_sms/` with the matching folder in the install ZIP. Check that `manifest.json` is directly inside it and shows `0.1.4`. The top-level `blueprints` folder is optional.
 2. Keep the existing SMS integration entry, owner login, SSH key, host and working port. TCP 22 is fine for a working X20-4G with wired internet and LTE backup. The separate TP-Link Deco entry can stay disabled. Existing automations that use entities belonging to that other integration still need their own migration.
 3. Restart Home Assistant Core. Refresh your browser or reopen the Companion app. Sign in as an administrator and open **Deco SMS** in the sidebar or append `/tplink-deco-sms` to the Home Assistant base URL. No dashboard YAML or extra frontend registration is needed.
-4. Check **Overview** for the standalone source and the times of the last successful node and client polls. Compare the node and client counts with the Deco app. Check **Cellular**, **SMS → Inbox** and **Sent**. Installation sends no test SMS. A missing reading can reflect firmware, permission or connectivity limits.
-5. Check **Alerts**. Existing alert settings, history, sending permissions and recipient are retained. Earlier rules tied to the other integration’s node IDs remain inactive and may appear as missing. Disable those entries and choose the corresponding local rules. Review custom automations and rules tied to old entities. New alerts start off.
+4. On **Deco units**, choose **Open overview** for a unit. Check the standalone source and the times of the last successful node and client polls. Compare the node and client counts with the Deco app. Check **Cellular**, **SMS → Inbox** and **Sent**. Installation sends no test SMS. A missing reading can reflect firmware, permission or connectivity limits.
+5. Check **Alerts**. Keep the existing Floorplan Alert Manager installed if you use it. Your Floor Plan selections, timing overrides, custom rules, saved discovery filters, reviewed devices, history, sending permissions and recipient carry over. Reopen the panel after the upgrade to get a current discovery preview. New [discovered alerts](#automatic-alert-discovery) start off. Earlier beta rules tied to the other integration’s node IDs remain inactive and may appear as missing. Disable those entries and choose the corresponding local rules. Review custom automations and rules tied to old entities.
 6. To pause independent mesh and router reads, use **Settings → Devices & services → TP-Link Deco SMS → Configure → Pause local mesh and router monitoring**. Cellular and SMS checks continue. To roll back, first disable new rules, switches and automations, then restore your backup. A backup cannot undo a router command or SMS.
 
 ## Using the panel
+
+Open **Deco SMS** in the Home Assistant sidebar. On **Deco units**, find the main Deco or a satellite and choose **Open overview**. The selected unit appears first in Overview. The six tabs still belong to its gateway. Selecting a satellite keeps the same SIM, recipient and alert settings. Use **Deco units** to return to the cards.
+
+If mesh monitoring is paused or no units are reported, open the gateway card instead. Administrators can use **Show MAC addresses** to distinguish similar units when the router reports their addresses. After setup, you may need to wait for the next successful mesh poll. The panel hides them after one minute and never saves the display preference. Hide the addresses before sharing screenshots.
+
+The paths below start after you open a unit.
 
 | Tab | What it shows |
 | --- | --- |
@@ -28,7 +34,7 @@ Install the integration folder as above, restart Core and use **Settings → Dev
 | Clients | Search, connection filters, monitored devices, last seen, recent events, network and band totals, graphs and individual device history. |
 | Cellular | SIM and PIN protection, operator, signal, data, roaming, backup, active path, SMS status and radio and usage history. |
 | Router | Supported settings, Wi-Fi advice, diagnostics and incident-count history. **Read router details** requests current settings for the administrator. |
-| Alerts | Severity groups, individual switches, enabled and active counts, custom rules, alert history and automation permissions. |
+| Alerts | [New devices and discovery filters](#review-new-devices), device and category views, optional sources, severity groups, individual switches, enabled and active counts, custom rules, pending SMS, history and automation permissions. |
 
 The panel uses 24 hours of Home Assistant history. Graphs appear when the related entity and its Recorder history are available. For optional entities, check **Settings → Devices & services → Entities** and filter for disabled entities belonging to TP-Link Deco SMS. Enable only what you need. Firmware-dependent fields appear when a valid reading is first available.
 
@@ -50,7 +56,7 @@ The panel uses 24 hours of Home Assistant history. Graphs appear when the relate
 
 ## Set a default recipient
 
-1. Open **Deco SMS → Alerts → Set recipient** as an administrator. The **Set up alerts** button on Overview leads to the same tab.
+1. Open **Alerts → Set recipient** as an administrator. The **Set up alerts** button on Overview leads to the same tab.
 2. Enter one international mobile number and select **Save recipient**. For a Romanian mobile, replace the initial 0 with +40. Saving sends no SMS. An existing number stays hidden in this panel.
 3. Check that the button now says **Change recipient**. Under **SMS settings**, confirm that **Default recipient** says **Configured**. Choose **Change recipient → Remove recipient** to pause alert delivery while keeping selected rules.
 4. To change the inbox interval, separate automation permission or optional router controls, open **Settings → Devices & services → TP-Link Deco SMS** and click the gear beside the gateway. The sidebar panel remains available separately.
@@ -59,7 +65,7 @@ The panel uses 24 hours of Home Assistant history. Graphs appear when the relate
 
 ## Send an SMS
 
-1. Open **Deco SMS → Alerts**. If sending is off, choose **Enable sending** and confirm. This changes the **Allow sending SMS** switch for this gateway. Carrier charges may apply.
+1. Open **Alerts**. If sending is off, choose **Enable sending** and confirm. This changes the **Allow sending SMS** switch for this gateway. Carrier charges may apply.
 2. Choose **New message** in Overview, SMS or Alerts. Enter a single number, preferably with its country code, and a short message. Choose **Review SMS**, verify the recipient and text, then choose **Send SMS**. A default recipient is optional for manual messages.
 3. The modem may report `sending`, `sent`, `failed` or `unknown`. **Sent** means the modem reported success. Only the recipient can confirm delivery. If uncertain, use **Check status** when a message ID is available and inspect **Sent** before considering another attempt. The integration never automatically resends.
 
@@ -67,17 +73,111 @@ All send paths share the gateway’s permission and a 10-second cooldown between
 
 ## Choose alerts
 
-1. Open **Settings → Devices & services → TP-Link Deco SMS → Configure**. Enter **Default recipient with country code**. Use one mobile number, for example a Romanian number starting with +40 and omitting the local leading zero. Leave **External SMS automations** off.
-2. Open **Deco SMS → Alerts**. Check **Allow sending SMS** and the delivery status. Expand **Critical**, **Warning**, **Offline** or **Information** to see individual switches. Search by label or entity, or filter by active, enabled, disabled, missing or source. Review the SMS text before confirming each switch. Selecting a severity heading only expands the group.
+1. [Set the default recipient](#set-a-default-recipient) in the panel or open **Settings → Devices & services → TP-Link Deco SMS → Configure** and enter **Default recipient with country code**. Use one mobile number, for example a Romanian number starting with +40 and omitting the local leading zero. Leave **External SMS automations** off to use only the selected rules for automatic sending.
+2. Open **Alerts**. Check **Allow sending SMS** and the delivery status. Expand **Critical**, **Warning**, **Offline** or **Information** to see individual switches. Search by label or entity, or filter by active, enabled, disabled, missing or source. Review the SMS text before confirming each switch. Selecting a severity heading only expands the group.
 3. For an additional condition, choose **Add alert**. Select a Home Assistant entity, an exact raw state or a numeric comparison, severity, minimum duration, cooldown and a fixed SMS text. Choose **Save alert**, then enable it. Editing custom content switches the rule off until you confirm it again. The separate timing editor keeps the switch unchanged. You can delete custom rules. Up to 200 are supported per gateway.
 4. Triggering a rule requires a new match. Startup, enabling a rule, changing the recipient or enabling sending does not replay existing alerts. An active condition must clear and recur. An acknowledged Floor Plan occurrence is suppressed. Clearing a condition, disabling a rule or revoking permission cancels pending messages before submission. A submitted message cannot be recalled.
 5. Check **SMS history** for the last 100 results, cancellations and skipped occurrences, with timestamps, source and rule or known automation name. Recipients and text bodies are omitted from this history. A modem result cannot guarantee delivery.
 
 **Example** For a Wi-Fi client going offline, select its device tracker and use the exact state `not_home`, a 15-second delay, a 30-minute cooldown and a short fixed message. For a connectivity binary sensor use `off`. For an unavailable entity use `unavailable`. Thresholds use strict greater than or less than in the entity's current unit. The hold can be 0–86,400 seconds and the cooldown 1–1,440 minutes. Test with a helper first if needed. Enabling a real alert may incur SMS charges.
 
+## Automatic alert discovery
+
+Open **Alerts → View discovered** (**Alerte → Vezi alertele**). Each installation builds suggestions from its own Home Assistant entities, device classes, units and registry. Discovery does not read dashboards or copy another household’s devices, rules or recipient. It works without a floor plan, dashboard YAML, blueprints or external SMS automations. **Every new suggestion starts disabled.**
+
+Use **Filter alerts** to choose a category, or search by device name, integration or entity ID. Categories and source filters appear only when they have rules. **Show more devices** loads another 30 groups. **Show more** expands long groups in batches of 120 rules. Search covers all results, including those outside the first batch. Discovered suggestions do not count toward the 200 custom rules.
+
+| Category | Suggested conditions |
+| --- | --- |
+| Fire and gas | Smoke, gas or carbon monoxide detected. |
+| Water leaks | A moisture sensor reports water. |
+| Security | Open doors, gates or windows, unlocked or jammed locks, tampering, glass breakage or a triggered alarm panel. |
+| Batteries | A low-battery signal or a battery reading below 20%. |
+| Appliances | A problem sensor turns on, a vacuum reports an error, or a supported appliance reports a fault state. |
+| Climate | Humidity below 30% or above 70%. Temperature below 5 °C or above 35 °C, with equivalent thresholds of 41 and 95 °F or 278.15 and 308.15 K. |
+| Availability | A connectivity sensor turns off or a representative entity becomes `unavailable`. Check the listed entity to see which reading is watched. |
+| Home Assistant system | Separate switches for new active, visible Repairs issues and new persistent notifications from other sources. |
+
+Discovery skips hidden, disabled and restored entities, the Floor Plan manager sensor and this integration’s own entities. Use **Deco network** for the gateway and mesh. Where several eligible entities share a device, discovery selects one for its `unavailable` check. For an unsupported entity or a different comparison, use **Add alert**.
+
+A discovered entity needs a valid previous reading. A missing entity, an initial reading or a return from `unknown` or `unavailable` straight into an alarm cannot trigger an SMS. Numeric rules also need a previous number in the same unit.
+
+### Review new devices
+
+The **Discovered in Home Assistant** summary shows the number of visible rules, device groups, new groups and hidden suggestions. It also distinguishes enabled discovery rules from active availability conditions. A device can be offline with its SMS alert disabled. One device can have several rules. System events have no device. The first discovery list for each gateway establishes a baseline so existing devices do not all appear as new.
+
+1. Select **View new devices** to see groups detected since the baseline or last review. The summary previews up to three names. Search covers the full list.
+2. Select **View discovered** for all groups or **Filter alerts → Linked devices** for groups with multiple visible integrations. Each source retains its own switch, message, delay and cooldown. If two integrations report the same incident, enable just one rule to avoid duplicate SMS.
+3. To clear the new labels, return to **View new devices**, clear the search and confirm **Mark all reviewed**. This covers all currently visible new groups, including those beyond the first page. It leaves hidden groups alone and sends no SMS.
+
+Discovery groups entities on the same Home Assistant device. Separate registry entries can link through a shared composite device, a matching network MAC address or a matching manufacturer and serial number. Names, areas and IP addresses alone are insufficient. A second integration joining a known device does not make that device new. Records without reliable identifiers can remain separate. An entity without a registered device can form its own group.
+
+### Filter discovery suggestions
+
+Open **Alerts → Discovery filters** (**Alerte → Filtre de descoperire**). These settings apply to the selected gateway. **Enabled rules and rules with saved edits or timing overrides stay visible.** Filters leave Floor Plan, custom rules and pending SMS unchanged. To stop an existing alert, turn off its switch.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Filter media players | On | Hides `media_player` suggestions in `unknown` or `unavailable` immediately. Also hides likely AirPlay, RAOP, virtual and group players identified by integration, entity ID or name. The state `off` alone does not hide a player. |
+| Hide unavailable sources after | Off, 7 days | Hides suggestions for a source after 1–365 consecutive days in `unavailable`. Recovery clears the outage. `unknown` does not count. Home Assistant state timestamps and saved observations estimate the duration across restarts. |
+| Exclude by | Empty | Match any selected integration, device, entity or area. Device exclusions apply to individual registry entries within a group. An entity’s own area takes precedence over its device’s area. |
+
+For example, to keep a real AirPlay speaker but hide a retired one, clear **Filter media players**, choose **Entities** and search for the retired entity ID. Check that entity, then choose **Save filters**. This can reveal other players too. Search checks all choices, even when only the first 50 are shown. Use **Excluded only** to review or remove selections in each category. **Reset** prepares the defaults and clears exclusions. Choose **Save filters** to apply or **Cancel** to discard changes.
+
+The dialog reports the saved counts. A suggestion matching several filters counts once, first under explicit exclusions, then media, then prolonged unavailability. The protected count shows matching rules kept visible because they are enabled or edited. If all suggestions are hidden, **Discovery filters** remains available. See [discovery actions](#manage-discovery-with-actions) for programmatic changes.
+
+### Editing while devices change
+
+Automatic refreshes update the source list and counts while keeping your draft, search, day limit and selected exclusions in the open dialog. You can save if an unrelated device changes state or joins the network. Drafts remain in this dialog only. Cancel, leaving the panel or reloading the browser discards unsaved work.
+
+| What changed | What to do |
+| --- | --- |
+| Another session saved filters | Select **Review changes**. The panel loads the latest settings and keeps your local changes. Check the combined selections, especially the day limit, and select **Save filters**. |
+| A source you just selected disappeared | Select **Show missing source**. Uncheck it or wait for it to return. You can still remove a previously saved exclusion for a missing source. |
+| The new device list changed while confirming a review | Check the refreshed list and confirm **Mark all reviewed** again. The rejected attempt marks nothing. |
+| Home Assistant could not confirm a save | Check the saved settings using **Review changes** before trying again. A lost response can occur after a successful write. |
+
+### Verify alerts with diagnostics
+
+1. Under **Settings → Devices & services → TP-Link Deco SMS**, open the menu for the gateway and select **Download diagnostics**.
+2. Open the JSON file and find `data.alerts`. Downloading it never establishes a baseline, reviews devices, changes switches or sends a message.
+3. In **Deco SMS → Open overview → Alerts**, select the delay and cooldown button for a rule to see its **Diagnostic reference**. Search `data.alerts.rules` for that reference. You can also paste a reference into the panel search under **All rules**. The administrator action `list_alerts` includes `diagnostic_ref` for each rule.
+
+| Section under `data.alerts` | How to read it |
+| --- | --- |
+| `summary` | Compare `floorplan_rules`, `enabled_floorplan` and counts by severity. `active_alerts`, `pending_alerts` and `missing_alerts` concern enabled rules. |
+| `discovery` | Compare visible, enabled, hidden and protected rules, device groups, new devices, linked devices and exclusion counts. `active_availability` counts visible matching availability conditions, including disabled ones. `hidden.media` counts suggestions hidden by the media filter. |
+| `rules` | Includes every Floor Plan and custom rule plus enabled or edited rules from other sources. Each row has a reference, source, severity, delay in seconds, cooldown in minutes and status flags. Unedited, disabled suggestions contribute to the discovery counts. |
+
+For a rule, `missing` means the panel cannot find a source or definition. An enabled rule also has `source_missing`, which uses the same checks as the missing-source sensor and can indicate a temporarily unusable reading. An unavailable state can itself match an offline rule. `pending` means a send is waiting or in progress. `definition_changed` means the live definition differs in severity or timing from what was enabled. The report shows the settings currently used for delivery.
+
+References remain stable for the same rule and gateway across restarts. The report omits private labels, entity IDs, exclusion values, recipients, messages and alert history. Review it before sharing because timing, counts and activity may still be sensitive. If the alert section reports `status: unavailable`, check that the integration has loaded and retry the download.
+
+### Example for a battery sensor
+
+1. Select **Batteries** and find the sensor by entity ID. Check that the rule compares a percentage. A binary low-battery signal has a fixed state and no editable threshold.
+2. Choose **Edit**. Set **Below (%)** to `25`, **Delay (seconds)** to `60` and **Cooldown (minutes)** to `30`. Choose a severity and a short fixed SMS such as `Replace the kitchen sensor battery`. Select **Save alert**.
+3. Switch on that rule. Check the recipient, condition, timing and SMS text before confirming. A change from 25% to 24% starts the timer. A return to 25% during the delay cancels it. If the battery is already below 25% when enabled, it must first recover and then drop below 25% again.
+
+Numeric comparisons use the displayed unit and exclude equality. Percentage thresholds accept 0 through 100. New critical suggestions start with no delay and a five-minute cooldown. Availability suggestions start with a 15-second delay. All other suggestions start with no delay. The default cooldown for noncritical suggestions is 15 minutes. When changing severity, check the timing fields as well.
+
+**Edit → Save alert** and **Edit → Restore defaults** both switch the rule off until you review and enable it again. To change only the timing while keeping the switch as it is, use the separate [timing editor](#alert-timing). An enabled rule keeps its approved SMS text when a friendly name changes. If an entity ID, device identity or measurement unit changes, check **Source missing**, turn off the obsolete rule and review any replacement.
+
+### Using discovery with Floor Plan
+
+Keep using **Floor plan** for alerts managed by Floorplan Alert Manager. Home Assistant installations without that manager need no setup for discovery. An untouched suggestion is hidden when a Floor Plan rule already defines the same direct state or numeric comparison on the same entity, even if its SMS switch is off.
+
+An edited or enabled suggestion can remain visible with **Covered by an enabled Floor Plan rule**. The Floor Plan rule takes priority, cancels any unsent duplicate and blocks enabling the covered suggestion. You can turn the suggestion off. If you leave its switch on, disabling the matching Floor Plan SMS rule lets it watch for future changes again. Different thresholds, separate entities, custom rules and external automations can still send separate messages for the same incident.
+
+### System events and privacy
+
+System rules listen for new events only while enabled. Existing notices and issues, updates and dismissals do not trigger SMS. The integration excludes its own Repairs issues and notification IDs beginning with `deco_sms_`, `deco_bulk_` or `tplink_deco_sms`, including bundled preview notices. Multiple events for one pending rule share a single SMS. If all clear before submission, the pending alert is cancelled.
+
+The SMS uses the reviewed fixed text. Notification bodies and repair details stay in Home Assistant. Suggested entity messages can include a friendly name or entity ID, so replace private labels before enabling a rule. The system notification switch covers all eligible new persistent notifications. For one specific notification ID, use the [selected notification blueprint](ALERT-BLUEPRINTS.md#selected-home-assistant-notification) and leave the broad switch off.
+
 ## Alert timing
 
-Open **Deco SMS → Alerts**. Expand a group or search for the device. Select **Delay … · Cooldown …** beneath an alert to edit its timing. In Romanian, open **Alerte → Întârziere … · Pauză …**. The switch keeps its current setting. You can set timing before enabling an alert. **Restore defaults** removes a built-in rule’s override.
+Open **Alerts**. Expand a group or search for the device. Select **Delay … · Cooldown …** beneath an alert to edit its timing. In Romanian, open **Alerte → Întârziere … · Pauză …**. The switch keeps its current setting. You can set timing before enabling an alert. **Restore defaults** removes a built-in rule’s override.
 
 | Alert type | Initial delay | When the timer starts |
 | --- | ---: | --- |
@@ -97,7 +197,7 @@ For example, if an offline popup appears at 09:00:00, the default countdown ends
 
 ### Network alerts
 
-Under **Deco SMS → Alerts**, filter by **Deco network**, expand the severity and switch on the individual rules you want. New rules are off by default. You can enable a conditional rule ahead of its first reading. A missing or unreadable value alone cannot trigger it. Each network rule starts with a 15-minute cooldown that you can change independently.
+Under **Alerts**, filter by **Deco network**, expand the severity and switch on the individual rules you want. New rules are off by default. You can enable a conditional rule ahead of its first reading. A missing or unreadable value alone cannot trigger it. Each network rule starts with a 15-minute cooldown that you can change independently.
 
 | Severity | Individual choices |
 | --- | --- |
@@ -161,10 +261,27 @@ This release supports one explicitly selected satellite. It must report a unique
 ### Polling order and session recovery
 
 1. The main Deco finishes its local web requests before the selected satellite starts. Each unit keeps its own session, address and certificate pin. The satellite only supplies its own CPU and RAM.
-2. Each CPU/RAM request has a 10-second limit. If this read times out, disconnects or returns an unsupported result, the gateway still tries the client table when native speeds are missing. The table has a separate 15-second I/O wait and 18-second request limit. A slow poll can take longer because the two units now run in sequence.
+2. Each CPU/RAM request has a 10-second limit. If this read times out, disconnects or returns an unsupported result, the gateway still tries the client table when native speeds are missing. The optional web client table has a separate 25-second budget per attempt. Connecting and sending each allow up to 15 seconds. Waiting for response headers or the next chunk of data allows up to 22 seconds. Each step uses at most the remaining budget. Login and CPU/RAM have their own limits.
 3. If a reused session returns Deco API error `-1` during either read, that unit signs in again once and retries only the failed read. A second `-1` or a `-1` on a newly established session retires that session for the next eligible poll. The integration does not retry credential or certificate rejection, replay successful reads, resend SMS or repeat router commands during recovery.
 
-Open **Deco SMS → Router → Diagnostic checks**. Compare the next two or three automatic refreshes. The panel reports the last check for each unit, per-request timing, recovery following `−1` and the outcome of each read. A partial gateway result can contain current client rates even when CPU and RAM time out. Recovery time is included in the affected read's duration. In downloaded diagnostics, look for `web.performance_timeout_seconds`, `web.performance`, `web.traffic` and `web.satellite_performance`. After a renewal, `recovery_phase`, `recovery_trigger_code`, `recovery` and `recovery_ms` describe the retry. Satellite recovery fields have the `satellite_` prefix.
+Open **Router → Diagnostic checks**. Compare the next two or three automatic refreshes. The panel reports the last check for each unit, per-request timing, recovery following `−1` and the outcome of each read. A partial gateway result can contain current client rates even when CPU and RAM time out. Recovery time is included in the affected read's duration. In downloaded diagnostics, look for `web.performance_timeout_seconds`, `web.performance`, `web.traffic` and `web.satellite_performance`. After a renewal, `recovery_phase`, `recovery_trigger_code`, `recovery` and `recovery_ms` describe the retry. Satellite recovery fields have the `satellite_` prefix.
+
+#### Checking a slow client table
+
+In **Router → Diagnostic checks**, compare the web traffic duration with the number of clients reporting both upload and download. A response that takes 20 seconds can now fill missing rates. The gateway still has to return data for those clients. When the primary protocol already covers every client, the web traffic read is skipped.
+
+A timeout discards the incomplete table. Current native rates remain available. The integration waits for the next eligible poll before asking again. As with other gateway operations, a queued SMS can wait for an in-progress read to finish. Alert delay and cooldown settings are unchanged.
+
+Downloaded diagnostics include the following fields under `web`.
+
+| Field | What to check |
+| --- | --- |
+| `traffic` and `traffic_ms` | Outcome and elapsed milliseconds, including any session renewal |
+| `traffic_connect_timeout_seconds` | Maximum wait for connection or request transmission |
+| `traffic_timeout_seconds` and `traffic_limit_seconds` | Maximum wait per read and budget per attempt |
+| `traffic_timeout_stage` | Only present on a traffic timeout. `headers` means the gateway did not finish sending the response headers in time. `body` means the data did not finish arriving. Other stages are `prepare`, `connect`, `send`, `decode` and session renewal (`login`). |
+
+Check `mesh_details.traffic_coverage.both` against `mesh_details.traffic_coverage.clients` for current coverage. Values marked **Cached** do not count as fresh readings. A separate `performance` timeout concerns CPU and RAM.
 
 ### Last valid readings
 
@@ -186,7 +303,7 @@ Open **Deco SMS → Router → Diagnostic checks**. Compare the next two or thre
 
 ## Interpreting mesh and firmware readings
 
-**Router and firmware.** Check **Deco SMS → Router → Diagnostic checks** over two or three normal polls. If a scheduled poll starts just before the five-minute deadline, it can now refresh up to two seconds early. A long client read crossing the deadline no longer discards the previous readings. The panel marks retained fields as cached and shows the latest router check and the last confirmed firmware check separately.
+**Router and firmware.** Check **Router → Diagnostic checks** over two or three normal polls. If a scheduled poll starts just before the five-minute deadline, it can now refresh up to two seconds early. A long client read crossing the deadline no longer discards the previous readings. The panel marks retained fields as cached and shows the latest router check and the last confirmed firmware check separately.
 
 - Router values can survive an interrupted read for the longer of five minutes or one configured poll interval, plus 60 seconds. Each field expires separately. An unsuccessful block-list refresh cannot authorize a client switch.
 - Firmware availability keeps its last confirmed yes or no for up to twice that base interval plus 60 seconds. At the default settings the limits are six minutes for normal fields and eleven minutes for firmware, evaluated when a poll completes. A cached result cannot trigger a new firmware alert.
@@ -228,8 +345,8 @@ Open **Developer Tools → Actions** as an administrator. The eleven integration
 | `get_overview` | Read the current mobile, entity and local mesh snapshot. |
 | `get_sms` | Request `inbox` or `outbox`, 1–8 rows. Use the last ID as `from_id` for older messages. |
 | `send_sms` | Submit a single `message` to `to`. Automations require sending permission and external automation opt-in. |
-| `list_alerts` | Read server time, rule settings, pending stages, due times and recent history for the selected gateway. |
-| `set_alert` | Save, toggle or remove one alert. Use `operation: timing` with its `entry_id`, `id` and a `rule` mapping containing `hold_seconds` and `cooldown_minutes`. An empty mapping restores built-in defaults. |
+| `list_alerts` | Read available rules, discovery groups and filters, settings, pending stages, due times, server time and recent history for the selected gateway. |
+| `set_alert` | Save or delete a custom rule, toggle a switch, change timing, [configure a discovered alert](#configure-a-discovered-alert) or [manage discovery](#manage-discovery-with-actions). |
 | `mailbox_action` | Mark read, mark all read or delete one confirmed SMS as administrator. |
 | `send_status` | Check an existing `message_id` without submitting a new SMS. |
 | `router_info` | Read supported router details on demand. |
@@ -241,6 +358,60 @@ Open **Developer Tools → Actions** as an administrator. The eleven integration
 - `tplink_deco_sms_received` includes `entry_id`, `message_id`, `timestamp` in Unix seconds and `unread`. **Include sender and text in HA events** adds `sender` and `content`. Keep this off unless needed.
 - `tplink_deco_sms_send_result` includes `entry_id`, `id`, `status`, `state_code`, `reason_code` and `saved` on a returned send result or status check.
 - Mailbox bodies and numbers stay out of entity states and the integration diagnostics download. Home Assistant configuration and backups contain credentials and saved recipients. Service responses, traces and event listeners can expose sensitive text, numbers, network names and client details. Review diagnostics before sharing. Avoid using message contents as commands.
+
+### Manage discovery with actions
+
+As a signed-in administrator, run `tplink_deco_sms.list_gateways` to find the gateway’s `entry_id`. Pass it to `tplink_deco_sms.list_alerts`. Review the returned `discovery` object before changing anything.
+
+- `settings` contains the complete filter configuration. `choices` lists the available ID and name pairs for each exclusion type. Use each selected `id` once in its corresponding list. Previously excluded sources remain removable even when missing.
+- `devices` lists visible groups with `id`, `name`, `integrations` and `new`. Match a discovered rule’s `device_key` to this group ID. Use `choices.devices` for device exclusions, since those IDs refer to individual registry entries. The rule’s `integration` identifies its source when available.
+- `hidden` reports counts by `excluded`, `media` and `unavailable`. `protected` counts matching suggestions that stayed visible. `filters_revision` tracks saved settings and `review_revision` tracks new device groups. Use the complete opaque `revision` for actions.
+
+To hide unavailable suggestions after 14 days, copy the current `discovery.settings` into `rule` and edit the two availability fields. The example assumes no existing exclusions. **Saving replaces all filter settings.** Keep any IDs you still want excluded. Use `rule: {}` only to reset all filters.
+
+```yaml
+action: tplink_deco_sms.set_alert
+data:
+  entry_id: "YOUR_GATEWAY_ENTRY_ID"
+  operation: filters
+  preview: "CURRENT_DISCOVERY_REVISION"
+  rule:
+    filter_media: true
+    hide_unavailable: true
+    unavailable_days: 14
+    integrations: []
+    devices: []
+    entities: []
+    areas: []
+```
+
+For **Mark all reviewed**, send only `entry_id`, `operation: review` and `preview`. Both operations require `discovery.revision` in `preview` and reject extra fields such as `id` or `enabled`. Filter saves check the saved settings and validate selected IDs against current choices. Reviews check the new groups and their linked identities. After a conflict or an upgrade, run `list_alerts` again and review the affected changes before retrying. Neither operation changes rule switches, resets a pending delay or sends SMS.
+
+Discovery stores filter selections, opaque device identifiers and outage timestamps locally per gateway. Each exclusion list accepts up to 16,384 IDs. The lists of known sources and ongoing outages also retain up to 16,384 entries each. On very large installations, an older device can reappear as new. Registry names and entity IDs can identify household devices. Check action responses and traces before sharing.
+
+### Configure a discovered alert
+
+Use **Developer Tools → Actions** directly as a signed-in administrator. Run `tplink_deco_sms.list_gateways` to find the gateway’s `entry_id`, then `tplink_deco_sms.list_alerts` with that ID. In `rules`, choose a row with `source: discovery`. Check its `category`, `entity_id`, `condition`, `value` and any `unit`. Use the returned rule `id` for changes.
+
+For the [battery example](#example-for-a-battery-sensor), choose a `below` rule with unit `%` and replace both placeholders in the Actions YAML editor. This saves the settings and turns the rule off. It sends no SMS.
+
+```yaml
+action: tplink_deco_sms.set_alert
+data:
+  entry_id: "YOUR_GATEWAY_ENTRY_ID"
+  id: "YOUR_DISCOVERED_RULE_ID"
+  operation: configure
+  rule:
+    severity: warning
+    message: "Replace the kitchen sensor battery"
+    value: "25"
+    hold_seconds: 60
+    cooldown_minutes: 30
+```
+
+- **Configure** requires all four fields `severity`, `message`, `hold_seconds` and `cooldown_minutes`. For `above` and `below` only, also supply `value` as a numeric string without a unit. The severity choices are `critical`, `warning`, `unavailable` and `info`. The source and comparison stay fixed. Send `rule: {}` with `operation: configure` to restore all defaults and switch the rule off.
+- **Timing** uses the same `entry_id` and `id` with `operation: timing`. Include only `hold_seconds` and `cooldown_minutes` in `rule`, or use `rule: {}` to reset a built-in rule’s timing. This leaves its switch and message unchanged.
+- **Enable** the reviewed rule from the panel. For `operation: toggle` with `enabled: true`, you can copy the latest `preview` from the reviewed row into `data` alongside `id`. The panel includes it automatically so a change to the suggestion stops confirmation until you refresh and review it again. A row marked `shadowed` is covered by an enabled Floor Plan rule.
 
 ## Credits and licensing
 

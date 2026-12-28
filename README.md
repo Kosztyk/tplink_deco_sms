@@ -10,6 +10,8 @@ See which Deco each device uses, how much traffic it generates, and whether your
 
 Home Assistant talks directly to your Deco on the local network. **You can leave SMS sending off** and still use network sensors, presence tracking, connection events, history and router diagnostics.
 
+**Automatic alert discovery** finds supported devices in your own Home Assistant installation. Open [Alerts](#automatic-alert-discovery) to set up a leak warning, a low battery reminder or a device offline message. No dashboard or Floor Plan setup is required.
+
 [![Validation](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml/badge.svg)](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-146b68)](LICENSE)
 
@@ -19,13 +21,17 @@ Home Assistant talks directly to your Deco on the local network. **You can leave
 
 Open **Deco SMS** in the Home Assistant sidebar as an administrator. The built-in panel supports English and Romanian and needs no dashboard YAML. If you have several gateways, select the one you want to inspect.
 
+On **Deco units**, choose **Open overview** on the main Deco or a satellite. Overview puts that unit first. All six tabs still use the same gateway, SIM and alert settings. Choose **Deco units** to return. If mesh monitoring is paused or no units have been reported, open the gateway card to reach the same controls.
+
+**Show MAC addresses** is off by default. When available, unit addresses are shown for up to one minute. They disappear when you leave the page. Hide them before sharing a screenshot.
+
 | Panel | What you can do |
 | --- | --- |
 | **Overview** | Check online nodes, total traffic, CPU and RAM. Compare the last successful node and client polls, response times, errors and timeouts. |
 | **Clients** | Search connected devices, filter by network or band, inspect traffic coverage and see when monitored devices joined, disconnected or moved between Decos. |
 | **Router** | Check channel recommendations, guest access, DHCP usage, WAN link speed, security incidents and firmware updates. Manage supported settings after opting in. |
 | **Cellular** | Identify the active internet connection, investigate a failover, compare LTE signal readings and track the remaining data allowance. |
-| **Alerts** | Choose individual rules, edit delays and cooldowns, follow pending countdowns and review the last 100 outcomes. |
+| **Alerts** | Discover local sensors, choose individual rules, edit messages and thresholds, follow countdowns and review the last 100 outcomes. |
 | **SMS** | Browse Inbox and Sent, compose and reply, mark messages as read, delete messages and check send results or failure reasons. |
 
 **24-hour graphs** use Home Assistant Recorder history. Compare traffic with CPU and RAM, inspect a client’s upload, download and signal, or review mobile usage and security incident counts. Enable the relevant entities and include them in Recorder to collect history.
@@ -49,7 +55,7 @@ These numbers count the definitions across supported models, including optional 
 - **Individual devices** appear in the client list automatically. Choose **Clients → Details → Monitor device** to add a `device_tracker`, online status, last seen and supported measurements. These include the connected Deco, network, signal, link type, preferred band and node, isolation, mesh steering, bandwidth limits and remaining priority time.
 - **Traffic and link speed** answer different questions. Upload and download in kB/s measure current activity. Transmit and receive rates in Mbit/s describe the negotiated link.
 
-If a node lacks CPU or memory readings, or some clients lack traffic data, [optional local web readings](custom_components/tplink_deco_sms/README.md#optional-local-web-readings) can fill gaps. The main gateway and one selected satellite are read in sequence. A failed CPU or RAM request still allows a separate traffic read. Temporarily retained readings show **Cached** and their last valid time. They expire and do not trigger resource alerts.
+If a node lacks CPU or memory readings, or some clients lack traffic data, [optional local web readings](custom_components/tplink_deco_sms/README.md#optional-local-web-readings) can fill gaps. The main gateway and one selected satellite are read in sequence. A failed CPU or RAM request still allows a separate traffic read. A large web client table can take up to 22 seconds per read within a 25-second request budget. If it times out, the integration keeps native rates and shows [where the request stalled](custom_components/tplink_deco_sms/README.md#checking-a-slow-client-table) under **Router → Diagnostic checks**. Temporarily retained readings show **Cached** and their last valid time. They expire and do not trigger resource alerts.
 
 ### Wi-Fi, router and security diagnostics
 
@@ -102,12 +108,46 @@ actions:
   - action: persistent_notification.create
     data:
       title: New device on the Deco network
-      message: Open Deco SMS → Clients to review the new device.
+      message: Open Deco SMS → Open overview → Clients to review the new device.
 ```
 
 The same event reports `connected`, `disconnected` and `roamed` for monitored clients. A randomized MAC address can make a familiar device appear new. The other events, `tplink_deco_sms_received` and `tplink_deco_sms_send_result`, cover incoming messages and modem results.
 
 ## Alerts and SMS
+
+### Automatic alert discovery
+
+Open **Deco SMS → Open overview → Alerts → View discovered**. The panel groups suggestions by the devices and events available in your home. **Every new suggestion starts off.** Each gateway keeps its own choices. Opening the list sends nothing.
+
+The first visit establishes a baseline. Later, **View new devices** shows newly discovered groups. Review the list and choose **Mark all reviewed** to clear the visible new labels. This leaves every switch unchanged. Discovery links sources using the Home Assistant device registry or matching hardware identifiers. Each source keeps its own switch. Enable a single source for the same incident to avoid duplicate SMS.
+
+Use **Alerts → Discovery filters** to narrow the list.
+
+- **Filter media players** is on by default. It hides unavailable or unknown players and likely virtual, group, AirPlay and RAOP sources. Turn it off to include a real AirPlay speaker. An ordinary player being powered off does not by itself hide it.
+- **Hide unavailable sources after** is optional. Set a period of 1–365 days, initially seven. A recovered source can appear again.
+- Exclude any combination of integrations, devices, entities and areas. Save the filters for the selected gateway.
+
+If a speaker goes offline while you’re choosing a camera to exclude, you can still save the camera exclusion. Automatic updates keep your selections and search in the open dialog. If another administrator changes the saved filters, choose **Review changes**, check the combined selections and save.
+
+**Verify individual alerts** from **Settings → Devices & services → TP-Link Deco SMS → ⋮ → Download diagnostics** on the gateway entry. Find `data.alerts` for Floor Plan totals, discovery counts and individual rule settings. To match a rule, open its delay and cooldown in **Alerts**, then look up its diagnostic reference in the download. [Interpreting alert diagnostics](custom_components/tplink_deco_sms/README.md#verify-alerts-with-diagnostics) explains the fields and privacy limits.
+
+Enabled suggestions and rules with saved edits or timing overrides stay visible. Filters leave Floor Plan, network and custom rules alone. [Review new devices and filter suggestions](custom_components/tplink_deco_sms/README.md#review-new-devices) for details.
+
+| Group | Examples |
+| --- | --- |
+| Safety and water | Smoke, gas, carbon monoxide and water leak detectors |
+| Security | Doors, windows, locks, tamper sensors, glass break detectors and triggered alarms |
+| Batteries and climate | Low battery flags, batteries below 20%, high or low temperature and humidity |
+| Appliances and availability | Vacuum errors, supported appliance faults, disconnected or unavailable devices |
+| Home Assistant | New repair issues and persistent notifications, using a fixed message that omits their contents |
+
+For example, find a leak detector by name, review the SMS and enable that rule. A new dry-to-wet transition can then send an alert. If the detector was already wet, enabling it sends nothing. A clear reading followed by another leak can trigger a new alert after the cooldown. The [operator guide](custom_components/tplink_deco_sms/README.md#automatic-alert-discovery) covers thresholds, recognition limits and system events.
+
+Use **Edit** to change the severity, fixed SMS text, delay, cooldown or numeric threshold. Review and re-enable the rule after saving its content. A timing-only change keeps its switch position. If a device exposes an unusual state, create a custom rule for it.
+
+### Floor Plan, network and custom rules
+
+Floorplan Alert Manager remains optional. Existing rules use the manager's definitions, acknowledgements and recovery signals. Equivalent suggestions are hidden when possible. If an enabled Floor Plan rule covers an already configured discovery rule for the same entity and condition, the manager takes priority. Separate automations, custom rules and different thresholds can still send their own messages.
 
 Choose rules individually in **Alerts**. Each has its own switch, delay and cooldown. Built-in rules can warn about a lost or restored wired connection, LTE failover, SIM problems, 80% or 95% data usage, sustained high CPU or RAM, an offline node, a satellite switching to wireless backhaul, an open guest network, a firmware update or a client connection change.
 
@@ -144,13 +184,15 @@ For outgoing messages, enable sending and set a default recipient for alerts. Th
 
 1. Open **Settings → Devices & services → Add integration → TP-Link Deco SMS**. Enter the address of the main Deco containing the SIM. Start with the five-minute poll interval.
 2. Verify its displayed SSH fingerprint independently before entering the owner's credentials. If the fingerprint changes, verify the device again. Keep the ports private.
-3. Open **Deco SMS** in the sidebar as an administrator. Check **Overview → Polling health**, **Cellular** and **SMS**. A first poll establishes the baseline. Installation sends no test message.
+3. Open **Deco SMS** in the sidebar as an administrator. Choose **Open overview** and check **Overview → Polling health**, **Cellular** and **SMS**. A first poll establishes the baseline. Installation sends no test message.
 4. To fill gaps in traffic or CPU and RAM, optionally enable **Local web readings** under **Configure**. Prefer HTTPS and verify the certificate. For a satellite, select it separately after the first complete mesh poll. Web logins may interrupt another administrator.
 5. For optional SMS alerts, set the recipient under **Configure**, enable sending and choose your rules in **Alerts**. Keep external SMS automations off unless you need them.
 
-## Upgrading from a beta
+## Upgrading from v0.1.3 or earlier
 
-Keep the existing entry, devices, recipient, permissions and saved rules. Refresh the browser or Companion app after restarting. Earlier built-in defaults migrate automatically. Review any missing sources, especially rules tied to entities from a separate Deco integration. That integration's entities and automations do not migrate automatically.
+Make a backup, keep your config entry and replace only the integration folder. Restart Home Assistant Core and refresh the browser or Companion app. Your saved exclusions, reviewed devices, Floor Plan switches, timing overrides, custom rules, cooldowns and history stay in place. Reopen any filter dialog left open during the upgrade. No dashboard edits or rule imports are needed. Pending countdowns are cancelled on restart.
+
+The existing devices, recipient, permissions and saved rules stay with your entry. Earlier built-in defaults migrate automatically. Review any missing sources, especially rules tied to entities from a separate Deco integration. That integration's entities and automations do not migrate automatically.
 
 ## Documentation and support
 
@@ -162,3 +204,7 @@ Keep the existing entry, devices, recipient, permissions and saved rules. Refres
 [Report a problem](https://github.com/Kosztyk/tplink_deco_sms/issues) with your Home Assistant version, integration version, model, firmware, affected feature and sanitized error. Never post credentials, phone numbers, SMS contents, full logs or configuration backups.
 
 **Unofficial community integration.** TP-Link and Deco are trademarks of their respective owners. TP-Link does not sponsor, endorse or maintain this project. Only connect to equipment you are authorized to manage.
+
+## License
+
+Copyright © 2026 Kosztyk. Distributed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled pydeco transport and separately installed dependencies.

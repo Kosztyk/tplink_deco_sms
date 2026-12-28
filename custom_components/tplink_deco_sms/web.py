@@ -19,8 +19,11 @@ SATELLITE_KEYS = ("satellite_id", "satellite_binding", "satellite_pin")
 _NORMAL_WAIT = 4
 _LOGIN_LIMIT = 12
 _PERFORMANCE_WAIT = 10
-_TRAFFIC_WAIT = 15
-_TRAFFIC_LIMIT = 18
+# A large client table can take longer to assemble than to transfer. Keep
+# the old connect/send cap and reserve the longer wait for the response.
+_TRAFFIC_CONNECT_WAIT = 15
+_TRAFFIC_WAIT = 22
+_TRAFFIC_LIMIT = 25
 _RETRY_SECONDS = 298
 _MAX_BODY = 2 * 1024 * 1024
 _PATH = re.compile(
@@ -101,6 +104,7 @@ class _LocalTransport:
         self.cookie = None
         self.deadline = 0
         self.wait = _NORMAL_WAIT
+        self.stage = "prepare"
 
     def begin(self, phase):
         """Give the list its own time window after authentication and performance."""
@@ -110,6 +114,7 @@ class _LocalTransport:
             "traffic": (_TRAFFIC_WAIT, _TRAFFIC_LIMIT),
         }[phase]
         self.deadline = monotonic() + limit
+        self.stage = "prepare"
 
     def _timeout(self):
         remaining = self.deadline - monotonic()
@@ -129,7 +134,8 @@ class _LocalTransport:
         path = url.removeprefix(f"https://{self.host}")
         if not _PATH.fullmatch(path) or url == path:
             raise ValueError
-        timeout = self._timeout()
+        self.stage = "connect"
+        timeout = min(self._timeout(), _TRAFFIC_CONNECT_WAIT)
         conn = (
             _tls(self.host, timeout)
             if self.tls
@@ -145,8 +151,10 @@ class _LocalTransport:
             if self.cookie:
                 headers["Cookie"] = self.cookie
             sock = conn.sock
-            sock.settimeout(self._timeout())
+            self.stage = "send"
+            sock.settimeout(min(self._timeout(), _TRAFFIC_CONNECT_WAIT))
             conn.request("POST", path, data, headers)
+            self.stage = "headers"
             sock.settimeout(self._timeout())
             with conn.getresponse() as response:
                 self._timeout()
@@ -154,6 +162,7 @@ class _LocalTransport:
                     raise _HTTPStatus(response.status)
                 # Delay cookie changes until the whole response has arrived.
                 # A timed-out client list must not invalidate the current login.
+                self.stage = "body"
                 raw = bytearray()
                 # With Connection: close the final read can release the
                 # descriptor immediately, before the next socket operation.
@@ -168,9 +177,11 @@ class _LocalTransport:
                         raise ValueError
                 if response.length:
                     raise http.client.IncompleteRead(b"")
+                self.stage = "decode"
                 result = json.loads(raw)
                 if not isinstance(result, dict):
                     raise TypeError
+                self._timeout()
                 for header in response.headers.get_all("Set-Cookie", ()):
                     match = re.match(r"(sysauth=[a-fA-F0-9]{1,256})(?:;|$)", header)
                     if match:
@@ -354,6 +365,7 @@ class Reader:
             "performance": "skipped",
             "traffic": "skipped",
             "performance_timeout_seconds": _PERFORMANCE_WAIT,
+            "traffic_connect_timeout_seconds": _TRAFFIC_CONNECT_WAIT,
             "traffic_timeout_seconds": _TRAFFIC_WAIT,
             "traffic_limit_seconds": _TRAFFIC_LIMIT,
         }
@@ -396,6 +408,14 @@ class Reader:
             except Exception as exc:  # noqa: BLE001 - never emit private URLs or raw exception messages
                 reason, code = _failure(exc, stage)
                 report[phase] = reason
+                if phase == "traffic" and reason == "timeout":
+                    # A session renewal can time out before the second read.
+                    # Report only a fixed stage, never the URL or exception.
+                    transport = getattr(self._client, "_transport", None)
+                    if stage == "login":
+                        report["traffic_timeout_stage"] = "login"
+                    elif isinstance(transport, _LocalTransport):
+                        report["traffic_timeout_stage"] = transport.stage
                 if type(code) is int and -(2**31) <= code < 2**31:
                     report[phase + "_code"] = code
                 failures.append(reason)

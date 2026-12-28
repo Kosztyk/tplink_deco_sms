@@ -1,15 +1,129 @@
-"""Share only allowlisted capability names, outcomes and numeric error codes."""
+"""Report health, capabilities and pseudonymous alert settings from local data."""
+
+import re
 
 from homeassistant.const import CONF_PORT
 
 from . import _transport as tmp
 from . import mesh, metrics, router
+from .alert_rules import LEVELS
 from .const import DEFAULT_PORT
+
+_SOURCES = ("floorplan", "custom", "discovery", "network", "reminder", "server")
+
+
+def _rule_report(row, effective):
+    """Project allowed facts only. Never copy a rule, label, trigger or pending event."""
+    ref = row["diagnostic_ref"]
+    source, severity = row["source"], effective["severity"]
+    hold, cooldown = effective["hold_seconds"], effective["cooldown_minutes"]
+    details = {
+        "diagnostic_ref": ref if re.fullmatch(r"[A-F0-9]{16}", ref) else None,
+        "source": source if source in _SOURCES else None,
+        "severity": severity if severity in LEVELS else None,
+        "hold_seconds": hold if type(hold) is int and 0 <= hold <= 86400 else None,
+        "cooldown_minutes": cooldown
+        if type(cooldown) is int and 1 <= cooldown <= 1440
+        else None,
+        "enabled": row["enabled"] is True,
+        "active": row["active"] is True,
+        "missing": row["missing"] is True,
+        "pending": row["pending"] is not None,
+        "overridden": row["overridden"] is True,
+    }
+    if "source_missing" in row:
+        details["source_missing"] = row["source_missing"] is True
+    # A changed manager definition can retain the same identifier. Delivery uses
+    # the approved settings until the rule is updated or enabled again.
+    if any(
+        row[key] != effective[key]
+        for key in ("severity", "hold_seconds", "cooldown_minutes")
+    ):
+        details["definition_changed"] = True
+    for flag in ("waiting", "shadowed", "acknowledged", "timing_overridden"):
+        if row.get(flag) is True:
+            details[flag] = True
+    return details
+
+
+def _alert_report(engine):
+    """A download must never take a baseline, review a device or update storage."""
+    listing = engine.listing(remember=False)
+    rows = listing["rules"]
+    catalog = listing["discovery"]
+    devices, settings = catalog["devices"], catalog["settings"]
+    days = settings["unavailable_days"]
+    hidden = {
+        reason: catalog["hidden"][reason]
+        for reason in ("media", "excluded", "unavailable")
+    }
+    counts = engine.counts()
+    discovered = [row for row in rows if row["source"] == "discovery"]
+    active = [row for row in discovered if row["active"]]
+    details = [
+        _rule_report(row, engine.enabled.get(row["id"], row))
+        for row in rows
+        if row["enabled"]
+        or row["overridden"]
+        or row["source"] in ("floorplan", "custom")
+    ]
+    floor = [row for row in details if row["source"] == "floorplan"]
+    # Do not expose the original sort order, which depends on private labels.
+    details.sort(key=lambda row: row["diagnostic_ref"] or "")
+    return {
+        "summary": {
+            "total_rules": len(rows),
+            "floorplan_rules": len(floor),
+            "enabled_floorplan": sum(row["enabled"] for row in floor),
+            "floorplan_by_severity": {
+                level: sum(row["severity"] == level for row in floor)
+                for level in LEVELS
+            },
+            "enabled_alerts": counts["enabled_alerts"],
+            "active_alerts": counts["active_alerts"],
+            "pending_alerts": sum(row["pending"] for row in details),
+            "missing_alerts": counts["missing_alerts"],
+            "enabled_by_severity": {
+                level: counts["enabled_" + level] for level in LEVELS
+            },
+        },
+        "discovery": {
+            "visible_rules": len(discovered),
+            "enabled_rules": sum(row["enabled"] for row in discovered),
+            "active_conditions": len(active),
+            "active_availability": sum(
+                row["category"] == "availability" for row in active
+            ),
+            "devices": len(devices),
+            "new_devices": sum(device["new"] for device in devices),
+            "linked_devices": sum(
+                len(device["integrations"]) > 1 for device in devices
+            ),
+            "hidden_rules": sum(hidden.values()),
+            "hidden": hidden,
+            "protected": catalog["protected"],
+            "filter_media": settings["filter_media"] is True,
+            "hide_unavailable": settings["hide_unavailable"] is True,
+            "unavailable_days": days
+            if type(days) is int and 1 <= days <= 365
+            else None,
+            "exclusions": {
+                kind: len(settings[kind])
+                for kind in ("integrations", "devices", "entities", "areas")
+            },
+        },
+        "rules": details,
+    }
 
 
 async def async_get_config_entry_diagnostics(hass, entry):
     coordinator = entry.runtime_data
     snapshot = coordinator.data or {}
+    engine = getattr(coordinator, "alerts", None)
+    try:
+        alerts = _alert_report(engine) if engine is not None else None
+    except Exception:  # noqa: BLE001 - unrelated sources must not break diagnostics or leak exception data
+        alerts = {"status": "unavailable"}
     return {
         "mesh_source": snapshot.get("mesh_source")
         if coordinator.last_update_success
@@ -95,12 +209,9 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "active_uplink": snapshot.get("active_uplink")
         if coordinator.last_update_success
         else None,
-        "enabled_alerts": len(coordinator.alerts.enabled)
-        if hasattr(coordinator, "alerts")
-        else 0,
-        "custom_alerts": len(coordinator.alerts.custom)
-        if hasattr(coordinator, "alerts")
-        else 0,
+        "enabled_alerts": len(engine.enabled) if engine is not None else 0,
+        "custom_alerts": len(engine.custom) if engine is not None else 0,
+        "alerts": alerts,
         "inbox_seconds": entry.options.get("inbox_seconds", 0),
         "external_automations": entry.options.get("external_automations") is True,
         "send_enabled": entry.data.get("send_enabled") is True,

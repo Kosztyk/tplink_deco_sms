@@ -1,6 +1,6 @@
 /* TP-Link Deco SMS. Private data lives only in this connected panel. */
 (() => {
-  const TAG = "tplink-deco-sms-panel-v010";
+  const TAG = "tplink-deco-sms-panel-v014";
   if (customElements.get(TAG)) return;
   const settingsPath = "/config/integrations/integration/tplink_deco_sms";
   const blueprints = {
@@ -157,6 +157,10 @@
     code: ["Reason code", "Cod motiv"],
   };
   const icons = {
+    wifi: "M2 8a16 16 0 0 1 20 0 M5.4 11.6a11 11 0 0 1 13.2 0 M8.7 15.1a5.6 5.6 0 0 1 6.6 0 M11.4 18.5a.6.6 0 1 0 1.2 0 .6.6 0 0 0-1.2 0",
+    home: "M3 10l9-7 9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z",
+    mesh: "M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M5 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M19 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M10.5 8l-4 7 M13.5 8l4 7 M8 18h8",
+    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     inbox: "M3 5h18v14H3z M3 6l9 7 9-7",
     outbox: "M3 4l18 8-18 8 3-8z M6 12h15",
     new: "M4 20l5-1L21 7l-4-4L5 15z M14 6l4 4",
@@ -200,6 +204,76 @@
     svg.append(path);
     return svg;
   }
+  // Original vector artwork. Only fixed palette, form and indicator values go
+  // into the image. All names, models and addresses are separate text nodes.
+  function unitArtwork(warm, tall, live) {
+    const light = live == null ? "#a3afb4" : live ? "#00d6a1" : "#f19a87";
+    const [day, middle, shade, reflection, edge, shadow] = warm
+      ? ["#f9ebd9","#e8cdb2","#cfa98c","#fff2df","#b28866","#683c23"]
+      : ["#e6eeed","#c4d6db","#9bb5be","#effafa","#71939e","#204350"];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="444" viewBox="0 0 640 296">
+      <defs>
+        <linearGradient id="wall" x2="1" y2=".38">
+          <stop stop-color="${day}"/><stop offset=".55" stop-color="${middle}"/><stop offset="1" stop-color="${shade}"/>
+        </linearGradient>
+        <linearGradient id="sill" x2=".95" y2="1">
+          <stop stop-color="${reflection}"/><stop offset=".38" stop-color="${day}"/><stop offset=".97" stop-color="${middle}"/>
+        </linearGradient>
+        <linearGradient id="body">
+          <stop stop-color="#dfded8"/><stop offset=".025" stop-color="#eeefeb"/><stop offset=".17" stop-color="#fdfdfa"/>
+          <stop offset=".34" stop-color="#fff"/><stop offset=".53" stop-color="#f8f8f6"/><stop offset=".7" stop-color="#edeeee"/>
+          <stop offset=".88" stop-color="#d0d5d6"/><stop offset=".965" stop-color="#bdc4c6"/><stop offset="1" stop-color="#d2d7d6"/>
+        </linearGradient>
+        <linearGradient id="glaze" x2="0" y2="1">
+          <stop stop-color="white" stop-opacity=".28"/><stop offset=".62" stop-color="#fffefa" stop-opacity="0"/>
+          <stop offset=".95" stop-color="${edge}" stop-opacity=".08"/><stop offset="1" stop-color="#46545a" stop-opacity=".24"/>
+        </linearGradient>
+        <linearGradient id="lid" x1="0" y1="0" x2=".7" y2="1">
+          <stop stop-color="#fff"/><stop offset=".42" stop-color="#fbfcfc"/><stop offset=".75" stop-color="#e4e6e5"/><stop offset="1" stop-color="#d7ddde"/>
+        </linearGradient>
+        <linearGradient id="ridge" x1="0" y1="1" x2=".55" y2="0">
+          <stop stop-color="#d1d6d5"/><stop offset=".48" stop-color="#f5f6f6"/><stop offset="1" stop-color="#fff"/>
+        </linearGradient>
+        <linearGradient id="tray"><stop stop-color="#999e9e"/><stop offset=".35" stop-color="#dddcd6"/><stop offset=".83" stop-color="#848786"/><stop offset="1" stop-color="#646c70"/></linearGradient>
+        <filter id="large" x="-60%" width="220%" y="-200%" height="500%"><feGaussianBlur stdDeviation="11"/></filter>
+        <filter id="soft" x="-50%" width="200%" y="-100%" height="300%"><feGaussianBlur stdDeviation="3"/></filter>
+        <filter id="blur" x="-50%" width="210%" y="-400%" height="900%"><feGaussianBlur stdDeviation="2.1"/></filter>
+        <path id="shell" d="M216 77 C216 55 424 55 424 77 L424 218 C424 255 216 255 216 218 Z"/>
+      </defs>
+      <rect width="640" height="296" fill="url(#wall)"/>
+      <g transform="${warm ? "" : "translate(72 0) skewX(-8)"}" filter="url(#soft)" fill="white">
+        <path opacity=".2" d="M93 -20 H206 L69 229 H-44Z"/><path opacity=".13" d="M219 -20h116L192 229H81Z"/>
+        <path opacity=".08" d="M503 -20h60L424 229h-62Z"/>
+      </g>
+      <path d="M0 197H640" fill="none" stroke="${shadow}" stroke-opacity=".23" stroke-width="12" filter="url(#large)"/>
+      <path d="M0 208H640V296H0Z" fill="url(#sill)"/>
+      <path d="M0 208H640" stroke="white" stroke-opacity=".55"/>
+      <path d="M90 208H206L140 267H0V259Z" fill="#fff" opacity=".22" filter="url(#soft)"/>
+      <path d="M440 209H511L455 267H363Z" fill="#fff" opacity=".12" filter="url(#soft)"/>
+      <path d="M0 268H640V296H0Z" fill="url(#wall)"/>
+      <path d="M0 268H640" stroke="white" stroke-width="2" opacity=".74"/>
+      <path d="M0 270H640" stroke="${edge}" opacity=".28"/>
+      <g transform="${tall ? "translate(57 -34) scale(.822 1.14)" : "translate(0 11) scale(1 .952)"}">
+        <path d="M240 222L405 201 571 209Q620 223 457 239L324 248Z" fill="${shadow}" opacity=".34" filter="url(#large)"/>
+        <ellipse cx="345" cy="229" rx="124" ry="19" fill="${shadow}" opacity=".38" filter="url(#soft)"/>
+        <ellipse cx="322" cy="230" rx="99" ry="18.5" fill="#292923" opacity=".6" filter="url(#blur)"/>
+        <ellipse cx="320" cy="222" rx="100" ry="25" fill="url(#tray)"/>
+        <ellipse cx="320" cy="219" rx="101" ry="26.4" fill="#555e60"/>
+        <use href="#shell" fill="url(#body)"/><use href="#shell" fill="url(#glaze)"/>
+        <ellipse cx="320" cy="77" rx="104" ry="25" fill="url(#lid)" stroke="#fff" stroke-width="1.25"/>
+        <path d="M218 76 C223 52 367 41 415 68 C378 62 335 67 310 78 C282 91 250 98 225 86Q217 82 218 76Z" fill="url(#ridge)"/>
+        <path d="M225 86 Q259 101 310 78 Q354 59 415 68" fill="none" stroke="#bac1c2" stroke-opacity=".7" stroke-width=".9"/>
+        <path d="M224 87 Q259 103 310 79 Q354 60 415 69" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.55"/>
+        <path d="M217 79C230 109 414 111 423 78" stroke="#fff" fill="none" opacity=".77"/>
+        <text transform="translate(319 193) scale(1 ${tall ? ".73" : "1"})" text-anchor="middle" fill="#879090" font-family="Arial,sans-serif" letter-spacing="-.95" font-size="16">deco</text>
+        <ellipse cx="320" cy="245" rx="13" ry="2.1" fill="${light}" filter="url(#blur)" opacity=".8"/>
+        <path d="M312 245H328" stroke="${light}" stroke-width="2.7" stroke-linecap="round"/>
+        <path d="M315 245H325" stroke="white" stroke-opacity=".85" stroke-linecap="round"/>
+      </g>
+    </svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
   const css = `
     :host{display:block;color:var(--primary-text-color,#202b32);background:var(--primary-background-color,#f3f6f7);height:100%;font:400 15px/1.5 var(--primary-font-family,Roboto,Arial,sans-serif);--paper:var(--card-background-color,#fff);--line:var(--divider-color,#dce3e6);--muted:var(--secondary-text-color,#556972);--teal:#007b7b;--ink:var(--primary-text-color,#202b32);--wash:color-mix(in srgb,#00bea9 11%,var(--paper));--accent:color-mix(in srgb,#008e87 55%,var(--ink));--bad:var(--error-color,#b03a34)}
     *{box-sizing:border-box;min-width:0}button,input,textarea,select{font:inherit;color:inherit}button,select{cursor:pointer}
@@ -332,6 +406,90 @@
       .sheet{gap:16px}.sheet label{font-size:14px}textarea{min-height:105px}dialog{padding:18px}
     }
     @container(max-width:365px){.bar button{font-size:10px}.bar ha-icon{--mdc-icon-size:19px}.banner .heroActions button{flex-basis:100%}.tile{padding:14px}}
+    /* The node picker is the only panel level outside the existing six tabs. */
+    .units{--stage:#e9eaef;--headline:#373c3c;--body:#212729;--sheet:#fefefe;
+      --edge:#222d3610;--plaque:#ffffffbf;--ok:#167058;--quiet:#556167;--tint:#eef1f3;
+      background:var(--stage);color:var(--body);font-family:Inter,"SF Pro Display",system-ui,sans-serif}
+    .units.dark{--stage:#171b20;--headline:#f2f4f4;--body:#ecf0f3;--sheet:#242a30;
+      --quiet:#b4c0c6;--tint:#363e45;--edge:#ffffff18;--ok:#84e4bd}
+    .units header{background:var(--sheet);color:var(--headline);padding-inline:6px max(24px,calc((100% - 1120px)/2));
+      min-height:calc(76px + env(safe-area-inset-top,0px));border-color:var(--edge)}
+    .units h1{display:flex;gap:11px;align-items:center;font-size:23px;font-weight:720;letter-spacing:-.8px;
+      padding-inline-start:max(0px,calc((100cqi - 1120px)/2 - 60px))}
+    .units header select{border:1px solid var(--edge);background:var(--tint);color:inherit}
+    .unit-mark{width:37px;height:37px;display:grid;place-items:center;flex:none;color:white;background:linear-gradient(145deg,#11aaa5,#067378);border-radius:11px}
+    .unit-mark svg{width:27px;height:27px;stroke-width:1.75}
+    .units .unit-stage{display:block;width:100%;margin:0;overflow:auto;overscroll-behavior:contain;
+      padding:clamp(38px,8.5vh,96px) max(30px,calc((100% - 1120px)/2)) calc(50px + env(safe-area-inset-bottom,0px))}
+    .unit-heading{display:flex;gap:22px;align-items:flex-end;justify-content:space-between;margin-bottom:clamp(26px,4.7vh,46px)}
+    .unit-heading h2{color:var(--headline);font-size:clamp(44px,5.25cqi,62px);font-weight:730;line-height:1.08;letter-spacing:-.057em}
+    .unit-heading p{font-size:17px;margin-top:12px;line-height:1.5}
+    .unit-switch{display:flex;align-items:center;gap:11px;font-size:15px;cursor:pointer;min-height:44px;font-weight:620;letter-spacing:-.25px}
+    .unit-switch input{appearance:none;flex:none;position:relative;width:38px;height:22px;min-width:38px;padding:0;
+      border-radius:20px;box-shadow:inset 0 0 0 1px #172f3338;background:#cfd6d5;cursor:pointer;border:none;margin:0}
+    .unit-switch input:before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;
+      background:#fff;border-radius:100%;box-shadow:0 1px 3px #162c3240;transition:transform .18s}
+    .unit-switch input:checked{background:#087d80}.unit-switch input:checked:before{transform:translateX(16px)}
+    .unit-switch input:focus-visible{outline-offset:3px}
+    .unit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px}
+    .unit-card{--tone:#385f73;--accent-bg:#e9f0f3;display:flex;position:relative;align-items:stretch;justify-content:flex-start;
+      padding:0;border-radius:23px;flex-direction:column;gap:0;overflow:hidden;text-align:start;
+      background:var(--sheet);border:1px solid var(--edge);box-shadow:0 5px 10px #27303b08;
+      transition:box-shadow .16s,transform .16s;font-weight:400}
+    .unit-card.main-unit{--tone:#904c30;--accent-bg:#f8ede4}
+    .unit-card:not(:disabled):hover{background:var(--sheet);box-shadow:0 10px 24px #17253917;transform:translateY(-2px)}
+    .unit-card:focus-visible{outline-offset:3px;outline:3px solid #0a999c}
+    .unit-grid:has(.unit-card:only-child){grid-template-columns:minmax(0,560px)}
+    .unit-visual{display:block;position:relative;background:#c6d9df;aspect-ratio:640/296;width:100%}
+    .main-unit .unit-visual{background:#e8cdb2}
+    .unit-visual img{display:block;width:100%;height:auto}
+    .unit-role{position:absolute;top:18px;left:18px;display:grid;place-items:center;
+      width:40px;height:40px;border-radius:12px;background:var(--plaque);color:var(--tone)}
+    .unit-role svg{width:24px;height:24px}
+    .unit-details{display:flex;flex-direction:column;flex:1;padding:clamp(20px,2.4cqi,29px);align-items:flex-start}
+    .unit-details strong{color:var(--headline);font-size:clamp(26px,3.05cqi,37px);letter-spacing:-.05em;line-height:1.16;font-weight:720;overflow-wrap:anywhere;max-width:100%}
+    .unit-description{font-size:16px;margin:9px 0 0;overflow-wrap:anywhere}
+    .unit-address{font:500 14px/1.5 ui-monospace,monospace;color:var(--quiet);margin-top:7px;overflow-wrap:anywhere}
+    .unit-address[hidden]{display:none}
+    .unit-footer{display:flex;flex-wrap:wrap;width:100%;align-items:center;justify-content:space-between;gap:12px;margin-top:auto;padding-top:21px}
+    .unit-action{display:flex;align-items:center;gap:9px;min-height:39px;padding:8px 14px;
+      border-radius:10px;font-size:15px;line-height:1.35;font-weight:650;letter-spacing:-.02em;color:var(--tone);background:var(--accent-bg)}
+    .unit-action svg{width:18px;height:18px;stroke-width:2}
+    .unit-status{font-size:14px;color:var(--quiet);font-weight:540;display:inline-flex;align-items:center;gap:7px}
+    .unit-status::before{content:"";width:8px;height:8px;border-radius:100%;background:currentColor}
+    .unit-status.up{color:var(--ok)}.unit-status.down::before{background:#cf6342}
+    .units .unit-note{font-size:15px;margin-top:18px;color:var(--quiet)}
+    .units .unit-note:empty{display:none}
+    header .units-back{font-size:14px;color:var(--accent);gap:6px;padding:6px 12px;flex:none}
+    .tile.chosen-node{border-color:var(--aqua);box-shadow:0 0 0 1px var(--aqua)}
+    @container(max-width:850px){
+      .unit-heading p{font-size:16px}.unit-heading{gap:12px}
+      .unit-grid{gap:18px}.units .unit-stage{padding:42px 24px}
+      .units header{min-height:calc(64px + env(safe-area-inset-top,0px))}
+      .unit-footer{padding-top:16px}.unit-description{font-size:15px}
+    }
+    @container(max-width:680px){
+      .units .unit-stage{padding:32px 16px calc(32px + env(safe-area-inset-bottom,0px))}
+      .unit-grid{grid-template-columns:minmax(0,1fr);gap:20px}
+      .unit-heading{align-items:flex-start;flex-direction:column;gap:10px;margin-bottom:18px}
+      .unit-heading h2{font-size:clamp(32px,10.5cqi,44px)}.unit-heading p{margin-top:7px}
+      .unit-switch{font-size:14px;min-height:38px}.unit-details strong{font-size:29px}
+      .units header{padding-inline:4px 12px}.units h1{font-size:19px;gap:8px;line-height:1.1}
+      .unit-mark{width:30px;height:30px;border-radius:9px}.unit-mark svg{width:22px;height:22px}
+      .unit-role{top:12px;left:12px;width:33px;height:33px;border-radius:10px}
+      .unit-role svg{width:21px;height:21px}.unit-details{padding:18px 20px}
+      .unit-card{border-radius:19px}.unit-action{font-size:14px;padding:7px 11px}
+      header .units-back{padding:4px;gap:2px}
+      header:has(.units-back) select:disabled{display:none}
+      header:has(.units-back) h1{font-size:16px}
+    }
+    @container(max-width:460px){
+      header:has(.units-back) select:not(:disabled){max-width:49%;margin-inline-start:auto}
+      header:has(.units-back):has(select:not(:disabled)) h1{display:none}
+    }
+    @media(prefers-reduced-motion:reduce){
+      .unit-card,.unit-switch input:before{transition:none}.unit-card:not(:disabled):hover{transform:none}
+    }
   `;
 
   class DecoSmsPanel extends HTMLElement {
@@ -380,7 +538,9 @@
         this.routerData =
         this.notice =
           null;
-      this.tab = "home";
+      this.tab = "units";
+      this.unitKey = null;
+      this.clearAddresses();
       this.query = "";
       this.filter = "all";
       this.seq++;
@@ -538,6 +698,127 @@
       this.shadowRoot.append(d);
       d.showModal();
     }
+    clearAddresses() {
+      clearTimeout(this.hideAddresses);
+      this.addressRequest = (this.addressRequest || 0) + 1;
+      this.nodeAddresses = null;
+    }
+    async showAddresses(toggle, feedback) {
+      this.clearAddresses();
+      const request = this.addressRequest;
+      const paint = () => {
+        for (const field of this.shadowRoot.querySelectorAll(".unit-address")) {
+          field.hidden = !this.nodeAddresses;
+          field.textContent = this.nodeAddresses
+            ? this.nodeAddresses[field.dataset.node] || this.tr("MAC unavailable", "MAC indisponibil")
+            : "";
+        }
+      };
+      feedback.textContent = "";
+      paint();
+      if (!toggle.checked || !this.hass?.user?.is_admin) return;
+      feedback.textContent = this.t("loading");
+      try {
+        const result = await this.hass.callWS({
+          type: "tplink_deco_sms/node_addresses", entry_id: this.gw.entry_id,
+        });
+        if (request !== this.addressRequest || !toggle.isConnected) return;
+        this.nodeAddresses = Object.fromEntries(
+          Object.entries(result.addresses || {}).filter(([,v]) =>
+            typeof v === "string" && /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/i.test(v)),
+        );
+        paint();
+        feedback.textContent = this.tr(
+          "Addresses hide automatically after one minute.",
+          "Adresele se ascund automat după un minut.",
+        );
+        this.hideAddresses = setTimeout(() => {
+          if (request !== this.addressRequest) return;
+          toggle.checked = false;
+          this.showAddresses(toggle, feedback);
+        }, 60000);
+      } catch {
+        if (request !== this.addressRequest || !toggle.isConnected) return;
+        toggle.checked = false;
+        feedback.textContent = this.tr("Could not read node addresses.", "Adresele unităților nu au putut fi citite.");
+      }
+    }
+    units(root, header, main) {
+      const tr = this.tr.bind(this);
+      root.classList.add("units");
+      root.classList.toggle("dark", !!this.hass.themes?.darkMode);
+      const mark = el("span", "unit-mark");
+      mark.append(icon("wifi"));
+      header.querySelector("h1").prepend(mark);
+      main.className = "unit-stage";
+      if (!this.gw || this.busy || !this.info || this.error) {
+        main.append(this.center(this.busy ? "loading" : this.error ? "error" : "none", "inbox", !this.busy));
+        return;
+      }
+      const mesh = this.info.mesh;
+      const nodes = mesh?.nodes || [];
+      const intro = el("div", "unit-heading"), copy = el("div");
+      const feedback = el("p", "unit-note");
+      feedback.setAttribute("role", "status");
+      copy.append(
+        el("h2", "", tr("Deco units", "Unități Deco")),
+        el("p", "", nodes.length
+          ? tr("Select a Deco to open its network overview.", "Alege o unitate Deco pentru a vedea detaliile rețelei.")
+          : mesh?.polling === false
+            ? tr("Mesh monitoring is paused. Open the gateway to continue.", "Monitorizarea mesh este suspendată. Deschide routerul pentru a continua.")
+            : tr("No mesh units reported. You can still open the gateway.", "Nu s-au găsit unități mesh. Poți deschide routerul.")),
+      );
+      intro.append(copy);
+      if (nodes.length) {
+        const label = el("label", "unit-switch"), toggle = el("input");
+        toggle.type = "checkbox";
+        toggle.setAttribute("role", "switch");
+        toggle.addEventListener("change", () => this.showAddresses(toggle, feedback));
+        label.append(toggle, el("span", "", tr("Show MAC addresses", "Arată adresele MAC")));
+        intro.append(label);
+      }
+      const grid = el("div", "unit-grid");
+      for (const n of nodes.length ? nodes : [null]) {
+        const primary = !n || n.master;
+        const live = n ? n.online : this.gw.online;
+        const title = n?.name || tr("Deco gateway", "Router Deco");
+        const model = n?.model || this.gw.model;
+        const role = primary ? tr("Main Deco", "Deco principal") : tr("Satellite", "Satelit");
+        const action = tr("Open overview", "Deschide prezentarea");
+        const card = this.act(action, () => {
+          this.unitKey = n?.id || null;
+          this.go("home");
+        }, "unit-card" + (primary ? " main-unit" : ""));
+        card.replaceChildren();
+        const figure = el("span", "unit-visual");
+        const image = el("img");
+        image.alt = "";
+        image.width = 640;
+        image.height = 296;
+        image.src = unitArtwork(primary, /(?:[45]G|M4|E4|S4|X50-OUTDOOR)/i.test(model || ""), live);
+        const badge = el("span", "unit-role");
+        badge.append(icon(primary ? "home" : "mesh"));
+        figure.append(image, badge);
+        const details = el("span", "unit-details");
+        const description = [model && (/^deco\b/i.test(model) ? model : "Deco " + model), role].filter(Boolean).join(" · ");
+        details.append(el("strong", "", title), el("span", "unit-description", description));
+        if (n?.id) {
+          const field = el("span", "unit-address");
+          field.dataset.node = n.id;
+          field.hidden = true;
+          details.append(field);
+        }
+        const foot = el("span", "unit-footer"), link = el("span", "unit-action");
+        link.append(icon("overview"), el("span", "", action));
+        const status = el("span", "unit-status" + (live == null ? "" : live ? " up" : " down"),
+          live == null ? tr("Unknown", "Necunoscut") : live ? "Online" : "Offline");
+        foot.append(link, status);
+        details.append(foot);
+        card.append(figure, details);
+        grid.append(card);
+      }
+      main.append(intro, grid, feedback);
+    }
     tabs(root, locked) {
       const bar = el("div", "bar");
       const items = [
@@ -559,6 +840,8 @@
     go(key) {
       if (this.busy) return;
       clearTimeout(this.tick);
+      this.clearAddresses();
+      if (key === "units") this.unitKey = null;
       this.tab = key;
       this.open = this.page = this.draft = this.result = this.notice = null;
       this.view = "list";
@@ -616,10 +899,42 @@
           this.busy = false;
           if (!quiet || !this.shadowRoot.querySelector("dialog")) this.render();
           clearTimeout(this.tick);
+          if (this.tab === "units" && this.isConnected && this.gw && !this.error)
+            this.tick = setTimeout(() => this.updateUnits(), 30000);
           if (this.tab === "home" && this.isConnected)
             this.tick = setTimeout(() => this.updateHome(), 30000);
         }
       }
+    }
+    async updateUnits() {
+      if (this.tab !== "units" || !this.isConnected || !this.gw) return;
+      if (document.hidden || this.busy) {
+        this.tick = setTimeout(() => this.updateUnits(), 30000);
+        return;
+      }
+      // This reads the existing coordinator snapshot only. Do not fetch history
+      // or disturb an open address toggle for routine traffic counter changes.
+      const current = this.seq;
+      try {
+        const obj = await this.call("get_overview", { entry_id: this.gw.entry_id });
+        if (current !== this.seq || this.tab !== "units") return;
+        const signature = data => JSON.stringify([data.gateway?.online, data.mesh?.polling,
+          data.mesh?.nodes?.map(n => [n.id, n.name, n.model, n.online, n.master])]);
+        if (signature(obj) !== signature(this.info)) {
+          const scroll = this.shadowRoot.querySelector("main")?.scrollTop || 0;
+          this.info = obj;
+          this.gw = obj.gateway;
+          this.render();
+          this.shadowRoot.querySelector("main").scrollTop = scroll;
+        }
+      } catch {
+        if (current !== this.seq) return;
+        this.info = null;
+        this.error = true;
+        this.render();
+        return;
+      }
+      this.tick = setTimeout(() => this.updateUnits(), 30000);
     }
     updateHome() {
       if (this.tab !== "home" || !this.isConnected) return;
@@ -871,9 +1186,13 @@
           "bell-outline",
         ),
       );
+      const selected = this.unitKey && w.nodes.find(n => n.id === this.unitKey);
       for (const n of w.nodes) {
         const t = this.tile(n.name, "router-wireless");
-        cols.append(t);
+        if (n === selected) {
+          t.classList.add("chosen-node");
+          cols.prepend(t);
+        } else cols.append(t);
         const info = el("div", "spread"),
           status = el("b", "", n.online == null ? "—" : n.online ? "Online" : "Offline");
         if (n.online != null) status.prepend(el("i", n.online ? "dotlive" : "dotbad"));
@@ -1695,6 +2014,55 @@
       .alerts-ui .alert-row .source-label{font-size:12px}
       .alerts-ui .alert-row .condition-now + .condition-now{margin-inline-start:6px}
       .alerts-ui .rule-explain{font-size:13px;line-height:1.45}
+      .alerts-ui .discovery-info{padding:12px 14px;border-radius:12px;background:var(--wash);display:grid;gap:9px}
+      .alerts-ui .discovery-info b{font-size:15px}
+      .alerts-ui .discovery-info .actions{gap:7px;justify-content:start}
+      .alerts-ui .discovery-info small{display:block;margin-top:3px;line-height:1.4}
+      .alerts-ui .discovery-info .discovery-new{color:var(--accent);font-weight:600}
+      .alerts-ui .discovery-info button:not(.primary),.alerts-ui .more-rules:not(.primary){margin:0;padding:6px 10px;font-size:14px;min-height:40px}
+      .alerts-ui .discovery-info button:not(.primary){background:var(--paper);border:1px solid var(--line);border-radius:10px}
+      .alerts-ui .discovery-info button:not(.primary):hover{border-color:var(--accent)}
+      .alerts-ui .discovery-info ha-icon{--mdc-icon-size:18px}
+      .alerts-ui .more-rules:not(.primary){width:100%}
+      .alerts-ui .alert-group .more-rules:not(.primary){border-radius:0 0 12px 12px}
+      .alerts-ui .alert-group.device-rules summary:before{display:none}
+      .alerts-ui .device-rules summary ha-icon{color:var(--accent);flex:none}
+      .alerts-ui .device-rules .summary-info{overflow-wrap:anywhere}
+      .alerts-ui .device-rules .discovery-label{display:flex;align-items:baseline;gap:6px}
+      .alerts-ui .device-rules .discovery-label:before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--level)}
+      .rule-dialog.discovery-dialog{padding:0;width:min(565px,95%)}
+      .discovery-dialog[open]{display:flex;flex-direction:column}
+      .discovery-dialog .discovery-body{padding:20px 22px 0;min-height:96px;overflow:auto;overscroll-behavior:contain}
+      .discovery-dialog h2{margin:0 0 6px;font-size:21px}
+      .discovery-dialog .discovery-check{display:flex;gap:10px;align-items:center;min-height:42px;cursor:pointer}
+      .discovery-dialog .discovery-check input[type=checkbox]{width:19px;height:19px;min-height:0;margin:0;accent-color:var(--teal);flex:none;cursor:pointer}
+      .discovery-dialog .discovery-days,.discovery-dialog .discovery-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .discovery-dialog .discovery-days label{flex:1 1 120px}
+      .discovery-dialog .discovery-days input[type=number]{width:76px;margin:0}
+      .discovery-dialog .discovery-days input:disabled{opacity:.55}
+      .discovery-dialog .discovery-heading{display:block;border-top:1px solid var(--line);margin:12px 0 7px;padding-top:12px;font-size:15px}
+      .discovery-dialog .discovery-options{margin-bottom:7px;justify-content:space-between}
+      .discovery-dialog .discovery-options select,.discovery-dialog input[type=search]{margin:0}
+      .discovery-dialog .discovery-options select{flex:1 1 150px}
+      .discovery-dialog .discovery-results{height:clamp(150px,24vh,270px);overflow:auto;padding:0 4px 0 1px}
+      .discovery-dialog .discovery-results label{padding:8px 0;border-top:1px solid var(--line);min-height:44px}
+      .discovery-dialog .discovery-results small{display:block}
+      .discovery-dialog .source-gone{color:var(--bad)}
+      .discovery-dialog .discovery-results button{color:var(--accent);width:100%}
+      .discovery-dialog .rule-foot{border-top:1px solid var(--line);padding:10px 16px;margin:0;background:var(--paper);gap:0}
+      .discovery-dialog .filter-status{width:100%;font-size:14px;overflow-wrap:anywhere;line-height:1.35}
+      .discovery-dialog .filter-status:empty{display:none}
+      .discovery-dialog .filter-status:not(:empty){margin:0 0 6px}
+      .discovery-dialog .filter-status button{color:var(--accent);font-weight:600;display:block;padding:4px 0}
+      .timing-dialog code{user-select:all;overflow-wrap:anywhere}
+      .discovery-dialog .rule-foot button{padding-inline:9px}
+      .discovery-dialog .rule-foot .actions{margin-inline-start:auto}
+      @media(max-width:480px){
+        .discovery-dialog .discovery-body{padding:16px 16px 0}
+        .discovery-dialog .rule-foot{padding:8px}
+        .discovery-dialog .rule-foot button{padding-inline:7px}
+      }
+      .alerts-ui .alert-row .discovery-label{color:var(--accent);font-weight:550}
       .alerts-ui .rule-explain+ .filter{margin-bottom:6px}
       .alerts-ui .alert-group .summary-info span{line-height:1.25}
       .alerts-ui .bp-row button{margin:0}
@@ -2084,17 +2452,365 @@
         )),
         error, footer,
       );
+      if (rule.diagnostic_ref) {
+        const ref = el("p", "diagnostic-ref", tr("Diagnostic reference · ", "Referință de diagnostic · "));
+        ref.append(el("code", "", rule.diagnostic_ref));
+        grid.before(ref);
+      }
       modal.oncancel = event => { if (ui.saving) event.preventDefault(); };
       modal.onclose = () => modal.remove();
       this.shadowRoot.append(modal);
       modal.showModal();
     }
-    alertRuleRow(rule, ui) {
+    discoveryFilters(ui) {
+      const tr = this.tr.bind(this);
+      let catalog = ui.data.discovery, base = catalog;
+      const modal = el("dialog", "rule-dialog discovery-dialog");
+      const title = tr("Discovery filters", "Filtre de descoperire");
+      modal.setAttribute("aria-label", title);
+      const body = el("div", "discovery-body"), footer = el("div", "rule-foot");
+      const error = el("div", "rule-error filter-status");
+      error.setAttribute("role", "alert");
+      const notice = el("div", "filter-status");
+      notice.setAttribute("role", "status");
+      const check = (parent, name, checked, note) => {
+        const label = el("label", "discovery-check"), text = el("span", "", name), input = el("input");
+        input.type = "checkbox";
+        input.checked = checked;
+        input.setAttribute("aria-label", name);
+        if (note) text.append(el("small", "", note));
+        label.append(input, text);
+        parent.append(label);
+        return input;
+      };
+      body.append(el("h2", "", title), el("p", "", tr(
+        "Hide suggestions for this gateway. Enabled or edited rules and Floor Plan alerts stay unchanged.",
+        "Ascunde sugestiile pentru acest router. Regulile activate sau editate și alertele din Planul locuinței rămân neschimbate.",
+      )));
+      const {settings} = catalog;
+      const media = check(body, tr("Filter media players", "Filtrează playerele media"), settings.filter_media, tr(
+        "Hide unknown, unavailable, virtual and grouped players, including AirPlay.",
+        "Ascunde playerele necunoscute, indisponibile, virtuale și grupurile media, inclusiv AirPlay.",
+      ));
+      const age = el("div", "discovery-days");
+      const hide = check(age, tr("Hide unavailable sources after", "Ascunde sursele indisponibile după"), settings.hide_unavailable);
+      const days = el("input");
+      days.type = "number";
+      days.inputMode = "numeric";
+      days.setAttribute("aria-label", tr("Days unavailable", "Zile de indisponibilitate"));
+      days.min = 1;
+      days.max = 365;
+      days.step = 1;
+      days.required = true;
+      days.value = settings.unavailable_days;
+      days.disabled = !hide.checked;
+      hide.onchange = () => {
+        if (!hide.checked && !days.validity.valid) days.value = base.settings.unavailable_days;
+        days.disabled = !hide.checked;
+      };
+      age.append(days, el("span", "", tr("days", "zile")));
+      body.append(age, el("small", "", tr(
+        "Use 1–365 consecutive days as reported by Home Assistant.",
+        "Alege 1–365 de zile consecutive raportate de Home Assistant.",
+      )), el("b", "discovery-heading", tr("Select sources to exclude", "Alege sursele de exclus")));
+
+      const types = {
+        integrations: tr("Integrations", "Integrări"), devices: tr("Devices", "Dispozitive"),
+        entities: tr("Entities", "Entități"), areas: tr("Areas", "Zone"),
+      };
+      const chosen = {}, options = el("div", "discovery-options"), type = el("select");
+      type.setAttribute("aria-label", tr("Exclude by", "Exclude după"));
+      for (const key of Object.keys(types)) {
+        chosen[key] = new Set(settings[key]);
+        type.add(new Option(types[key], key));
+      }
+      options.append(type);
+      const only = check(options, tr("Excluded only", "Doar excluse"), false);
+      const search = el("input"), count = el("p"), results = el("div", "discovery-results");
+      search.type = "search";
+      search.placeholder = tr("Search exclusions", "Caută excluderi");
+      search.setAttribute("aria-label", search.placeholder);
+      count.setAttribute("role", "status");
+      const update = () => {
+        for (const opt of type.options) opt.textContent = types[opt.value] + " · " + chosen[opt.value].size;
+      };
+      // The form owns its draft. A status refresh can change source names,
+      // ordering or availability, but must never bind a choice by row number.
+      const missing = () => {
+        for (const key of Object.keys(types)) {
+          if (!chosen[key].size) continue;
+          const current = new Set(catalog.choices[key].map(o => o.id));
+          for (const id of chosen[key]) if (!current.has(id)) return {key, id};
+        }
+      };
+      const show = (keep = false) => {
+        const key = type.value, selected = chosen[key], query = search.value.trim().toLocaleLowerCase();
+        const source = catalog.choices[key];
+        const ids = new Set(source.map(o => o.id));
+        const absent = [...selected].filter(id => !ids.has(id));
+        const names = absent.length && new Map(base.choices[key].map(o => [o.id,o.name]));
+        const gone = absent.map(id => ({id, name:names.get(id) || id, missing:true}));
+        const entries = gone.concat(source).filter(({name,id}) =>
+          (!only.checked || selected.has(id)) && (!query || [name,id].join(" ").toLocaleLowerCase().includes(query)));
+        const focused = this.shadowRoot.activeElement;
+        const restore = keep && results.contains(focused);
+        const target = restore ? entries.findIndex(item => item.id === focused.value) : -1;
+        const scroll = results.scrollTop;
+        const limit = keep ? Math.max(50, results.querySelectorAll("input").length, target+1) : 50;
+        const describe = () => {
+          update();
+          count.textContent = tr("Matches " + entries.length + " · Excluded " + selected.size,
+            "Rezultate " + entries.length + " · Excluse " + selected.size);
+        };
+        describe();
+        results.replaceChildren();
+        results.scrollTop = 0;
+        let shown = 0;
+        const append = (amount = 50) => {
+          const end = Math.min(shown + amount, entries.length);
+          while (shown < end) {
+            const {id, name, missing} = entries[shown++];
+            const note = missing ? tr("No longer listed", "Nu mai apare în listă") :
+              key === "entities" && id !== name ? id : "";
+            const input = check(results, name, selected.has(id), note);
+            input.value = id;
+            if (missing) input.parentElement.classList.add("source-gone");
+            input.onchange = () => {
+              if (input.checked) selected.add(id);
+              else selected.delete(id);
+              if (only.checked || missing) show();
+              else describe();
+              if (missing) updateNotice();
+            };
+          }
+          if (shown === entries.length) return;
+          const more = this.act(tr("Show more", "Arată mai multe"), () => {
+            const start = shown;
+            more.remove();
+            append();
+            results.querySelectorAll("input")[start]?.focus();
+          });
+          results.append(more);
+        };
+        append(limit);
+        if (restore) {
+          const next = target >= 0 ? results.querySelectorAll("input")[target] :
+            (focused.tagName === "BUTTON" && results.querySelector("button")) || search;
+          next.focus({preventScroll:true});
+        }
+        if (keep) results.scrollTop = scroll;
+      };
+      only.onchange = search.oninput = () => show();
+      type.onchange = () => {
+        search.value = "";
+        show();
+      };
+      body.append(options, search, count, results);
+      show();
+      const totals = el("p"), kept = el("p");
+      body.append(totals, kept);
+      let needsReview = false;
+      const updateNotice = () => {
+        notice.replaceChildren();
+        if (needsReview || base.filters_revision !== catalog.filters_revision) {
+          if (!error.textContent) notice.append(tr(
+            "Saved filters changed. Review the latest settings together with your edits.",
+            "Filtrele salvate s-au schimbat. Verifică setările actuale împreună cu modificările tale.",
+          ));
+          notice.append(this.act(tr("Review changes", "Verifică modificările"), reviewChanges));
+        } else if (missing()) {
+          notice.append(tr(
+            "An exclusion is no longer listed. Uncheck it or wait for the source to return.",
+            "O excludere nu mai apare în listă. Debifeaz-o sau așteaptă să reapară sursa.",
+          ), this.act(tr("Show missing source", "Arată sursa lipsă"), () => {
+            const item = missing();
+            if (!item) return;
+            type.value = item.key;
+            only.checked = true;
+            search.value = "";
+            show();
+            results.querySelector("input")?.focus();
+          }));
+        }
+      };
+      const sync = (next, merge = false) => {
+        const key = type.value;
+        const refresh = merge || JSON.stringify(next.choices[key]) !== JSON.stringify(catalog.choices[key]);
+        const changed = next.filters_revision !== catalog.filters_revision ||
+          JSON.stringify(next.choices) !== JSON.stringify(catalog.choices);
+        catalog = next;
+        const {hidden} = next;
+        totals.textContent = tr(
+          "Currently hidden · Media " + hidden.media + " · Unavailable " + hidden.unavailable + " · Exclusions " + hidden.excluded,
+          "Ascunse acum · Media " + hidden.media + " · Indisponibile " + hidden.unavailable + " · Excluderi " + hidden.excluded,
+        );
+        kept.hidden = !next.protected;
+        kept.textContent = tr(
+          "Kept visible because enabled or edited · " + next.protected,
+          "Păstrate la vedere fiind activate sau editate · " + next.protected,
+        );
+        if (refresh) show(true);
+        if (merge || changed) updateNotice();
+      };
+      // Rebase only at the user's request. Retain the local delta, including
+      // removals, and pick up edits to untouched settings from other sessions.
+      const reviewChanges = async () => {
+        if (ui.saving) return;
+        ui.saving = true;
+        body.inert = footer.inert = true;
+        try {
+          const data = await this.call("list_alerts", {entry_id:this.gw.entry_id});
+          if (!modal.open || !ui.host.isConnected) return;
+          this.receiveAlerts(ui, data);
+          const previous = base.settings, saved = data.discovery.settings;
+          for (const key of Object.keys(types)) {
+            const before = new Set(previous[key]), latest = new Set(saved[key]);
+            for (const id of before) if (!latest.has(id)) chosen[key].delete(id);
+            for (const id of latest) if (!before.has(id)) chosen[key].add(id);
+          }
+          if (media.checked === previous.filter_media) media.checked = saved.filter_media;
+          if (hide.checked === previous.hide_unavailable) hide.checked = saved.hide_unavailable;
+          if (days.valueAsNumber === previous.unavailable_days) days.value = saved.unavailable_days;
+          days.disabled = !hide.checked;
+          const conflict = saved.unavailable_days !== previous.unavailable_days &&
+            saved.unavailable_days !== days.valueAsNumber;
+          ui.data = data;
+          ui.partial = true;
+          base = data.discovery;
+          needsReview = false;
+          error.textContent = "";
+          sync(base, true);
+          if (!missing()) notice.textContent = conflict ? tr(
+            "The saved interval is now " + saved.unavailable_days + " days. Check your interval before saving.",
+            "Intervalul salvat este acum de " + saved.unavailable_days + " zile. Verifică intervalul înainte de salvare.",
+          ) : tr(
+            "Latest settings loaded. Your edits are still selected. Check them before saving.",
+            "Setările actuale au fost încărcate. Verifică modificările tale înainte de salvare.",
+          );
+        } catch {
+          error.textContent = tr(
+            "Could not reload filters. Your edits are still here. Check your connection and try again.",
+            "Nu am putut reîncărca filtrele. Modificările tale s-au păstrat. Verifică conexiunea și reîncearcă.",
+          );
+        } finally {
+          ui.saving = false;
+          body.inert = footer.inert = false;
+        }
+      };
+      sync(catalog);
+      const reset = this.act(tr("Reset", "Resetează"), () => {
+        media.checked = true;
+        hide.checked = false;
+        days.value = 7;
+        days.disabled = true;
+        for (const set of Object.values(chosen)) set.clear();
+        search.value = "";
+        only.checked = false;
+        show();
+        updateNotice();
+      });
+      const save = this.act(tr("Save filters", "Salvează filtrele"), async () => {
+        if (needsReview || base.filters_revision !== catalog.filters_revision || missing()) {
+          updateNotice();
+          notice.querySelector("button")?.focus();
+          return;
+        }
+        if (!days.reportValidity()) return;
+        const rule = {
+          filter_media: media.checked, hide_unavailable: hide.checked,
+          unavailable_days: days.valueAsNumber || base.settings.unavailable_days,
+        };
+        for (const key of Object.keys(types)) rule[key] = [...chosen[key]];
+        body.inert = true;
+        await this.alertChange(ui, {operation:"filters", rule, preview:base.revision}, modal, error);
+        body.inert = false;
+      }, "primary");
+      const actions = el("div", "actions");
+      actions.append(this.act(this.t("cancel"), () => modal.close()), save);
+      footer.append(error, notice, reset, actions);
+      modal.append(body, footer);
+      ui.filters = {
+        modal, sync,
+        failed: () => { needsReview = true; updateNotice(); },
+      };
+      modal.oncancel = event => { if (ui.saving) event.preventDefault(); };
+      modal.onclose = () => {
+        modal.remove();
+        if (ui.filters?.modal === modal) {
+          ui.filters = null;
+          if (ui.partial) this.watchAlerts(ui, true);
+        }
+      };
+      this.shadowRoot.append(modal);
+      modal.showModal();
+    }
+
+    discoverySummary(ui, discovered, select) {
+      const tr = this.tr.bind(this), catalog = ui.data.discovery;
+      const info = el("div", "discovery-info"), detail = el("div"), actions = el("div", "actions");
+      detail.append(el("b", "", tr("Discovered in Home Assistant", "Descoperite în Home Assistant") + " · " + discovered.length));
+      let enabled = 0, active = 0;
+      for (const rule of discovered) {
+        if (rule.enabled) enabled++;
+        if (rule.category === "availability" && rule.active) active++;
+      }
+      detail.append(el("small", "", tr(
+        "Enabled SMS rules " + enabled + " · Active availability conditions " + active,
+        "Reguli SMS activate " + enabled + " · Condiții de disponibilitate active " + active,
+      )));
+      if (catalog) {
+        const hidden = Object.values(catalog.hidden).reduce((a,b) => a+b, 0);
+        const devices = catalog.devices.length;
+        const added = catalog.devices.filter(d => d.new);
+        detail.append(el("small", "", tr(
+          "Devices " + devices + " · New " + added.length + " · Hidden suggestions " + hidden,
+          "Dispozitive " + devices + " · Noi " + added.length + " · Sugestii ascunse " + hidden,
+        )));
+        if (added.length) {
+          const sample = added.slice(0, 3).map(d => d.name).join(", ");
+          detail.append(el("small", "discovery-new", tr("New devices · ", "Dispozitive noi · ") +
+            sample + (added.length > 3 ? " +" + (added.length-3) : "")));
+          actions.append(this.act(tr("View new devices", "Vezi dispozitivele noi"), () => select("new")));
+        }
+      }
+      detail.append(el("small", "", tr(
+        "New rules start off. Review the condition and SMS text before enabling one.",
+        "Regulile noi sunt dezactivate. Verifică mai întâi condiția și textul SMS.",
+      )));
+      if (discovered.length) actions.append(this.act(tr("View discovered", "Vezi alertele"), () => select("discovery")));
+      if (catalog) actions.append(this.act(tr("Discovery filters", "Filtre de descoperire"),
+        () => this.discoveryFilters(ui), "", "tune-variant"));
+      info.append(detail, actions);
+      return info;
+    }
+
+    discoveryCategories() {
+      const tr = this.tr.bind(this);
+      return {
+        safety: tr("Fire and gas", "Incendiu și gaze"),
+        water: tr("Water leaks", "Scurgeri de apă"),
+        security: tr("Security", "Securitate"),
+        battery: tr("Batteries", "Baterii"),
+        appliances: tr("Appliances", "Electrocasnice"),
+        climate: tr("Climate", "Climat"),
+        availability: tr("Availability", "Disponibilitate"),
+        system: tr("Home Assistant system", "Sistem Home Assistant"),
+      };
+    }
+    alertRuleRow(rule, ui, categories, byDevice = false) {
       const tr = this.tr.bind(this),
         title = this.alertName(rule),
         row = el("div", "alert-row"),
         label = el("div", "grow");
       const summary = el("b", "", title);
+      const discovered = rule.source === "discovery";
+      if (discovered) {
+        const category = categories[rule.category] || tr("Discovered", "Descoperite");
+        if (byDevice) row.style.setProperty("--level", this.alertColor(rule.severity));
+        label.append(el("small", "source-label discovery-label",
+          [category, rule.integration, byDevice && this.alertLevel(rule.severity),
+            rule.overridden && tr("Edited", "Modificată")].filter(Boolean).join(" · ")));
+      }
       label.append(summary, el("small", "", this.alertCondition(rule)));
       if (rule.source === "floorplan" && !rule.description?.startsWith("Floorplan"))
         label.append(el("small", "source-label", "Floorplan Alert Manager"));
@@ -2102,6 +2818,11 @@
         label.append(el("small","source-label",tr("Waiting for a confirmed reading","Se așteaptă o citire confirmată")));
       if (rule.missing === true)
         label.append(el("small", "source-missing", tr("Source missing", "Sursă lipsă")));
+      if (rule.shadowed)
+        label.append(el("small", "source-label", tr(
+          "Covered by an enabled Floor Plan rule",
+          "Acoperită de o regulă activată din Planul locuinței",
+        )));
       if (rule.active === true)
         label.append(
           el(
@@ -2112,9 +2833,11 @@
         );
       const controls = el("div", "rule-controls");
       row.append(label, controls);
-      if (rule.custom && rule.source !== "floorplan") {
+      if (discovered || (rule.custom && rule.source !== "floorplan")) {
         const edit = this.act(tr("Edit", "Editează"), () => this.editAlert(ui, rule), "rule-edit");
         edit.setAttribute("aria-label", tr("Edit ", "Editează ") + title);
+        edit.dataset.key = rule.id;
+        if (discovered && rule.missing) edit.disabled = true;
         controls.append(edit);
       }
       const toggle = this.act("", () => this.toggleAlert(ui, rule), "alert-toggle");
@@ -2125,9 +2848,11 @@
       toggle.title = rule.enabled
         ? tr("Disable alert", "Dezactivează alerta")
         : tr("Enable alert", "Activează alerta");
-      if (rule.missing === true && !rule.enabled) {
+      if ((rule.missing || rule.shadowed) && !rule.enabled) {
         toggle.disabled = true;
-        toggle.title = tr("Source missing", "Sursă lipsă");
+        toggle.title = rule.missing
+          ? tr("Source missing", "Sursă lipsă")
+          : tr("Covered by an enabled Floor Plan rule", "Acoperită de o regulă activată din Planul locuinței");
       }
       controls.append(toggle);
       const timing = this.act(this.timingLabel(rule), () => this.editTiming(ui, rule), "rule-time", "timer-outline");
@@ -2173,7 +2898,10 @@
       const setOpen = (value) => {
         for (const group of list.querySelectorAll("details")) {
           group.open = value;
-          if (value) ui.closed.delete(group.dataset.severity);
+          if (group.classList.contains("device-rules")) {
+            if (value) ui.folded.delete(group.dataset.severity);
+            else ui.folded.add(group.dataset.severity);
+          } else if (value) ui.closed.delete(group.dataset.severity);
           else ui.closed.add(group.dataset.severity);
         }
       };
@@ -2186,24 +2914,70 @@
       search.setAttribute("aria-label", search.placeholder);
       search.value = ui.search || "";
       mode.setAttribute("aria-label", tr("Filter alerts", "Filtrează alertele"));
+      const discovered = rules.filter((r) => r.source === "discovery");
+      const catalog = ui.data.discovery;
+      const devices = new Map((catalog?.devices || []).map(device => [device.id, device]));
+      const added = catalog?.devices.filter(device => device.new).length;
+      const linked = (device) => device?.integrations?.length > 1;
+      const review = el("div", "group-ops");
+      if (added) {
+        review.append(el("small", "", tr("Review new devices, then clear the new labels.",
+          "Verifică dispozitivele noi, apoi șterge etichetele de noutate.")));
+        const label = tr("Mark all reviewed", "Marchează toate ca verificate");
+        review.append(this.act(label, () => this.confirm(
+          label,
+          tr("Mark these devices as reviewed? No SMS rules will change.",
+            "Marchezi aceste dispozitive ca verificate? Regulile SMS rămân neschimbate.") + " (" + added + ")",
+          label,
+          () => this.alertChange(ui, {operation:"review", preview:catalog.revision}),
+        )));
+        review.lastElementChild.disabled ||= Boolean(ui.waitForReview);
+      }
+      const categories = this.discoveryCategories();
+      const sourceKeys = new Set(rules.map((r) => r.custom ? "manual" : r.source));
+      const categoryKeys = new Set(discovered.map((r) => r.category));
       for (const [key, caption] of [
         ["all", tr("All rules", "Toate regulile")],
         ["on", tr("Enabled", "Activate")],
         ["off", tr("Disabled", "Dezactivate")],
         ["active", tr("Active now", "În curs")],
         ["missing", tr("Source missing", "Sursă lipsă")],
+      ]) mode.add(new Option(caption, key));
+      for (const [key, caption] of [
         ["floorplan", tr("Floor plan", "Plan locuință")],
         ["network", tr("Deco network", "Rețea Deco")],
         ["server", "TrueNAS"],
         ["reminder", tr("Reminders", "Mementouri")],
         ["manual", tr("Custom", "Personalizate")],
-      ]) {
-        mode.add(new Option(caption, key, false, ui.mode === key));
+      ]) if (sourceKeys.has(key)) mode.add(new Option(caption, key));
+      if (discovered.length) {
+        const group = el("optgroup");
+        group.label = tr("Discovered alerts", "Alerte descoperite");
+        group.append(new Option(tr("All discovered", "Toate cele descoperite"), "discovery"));
+        if (added) group.append(new Option(tr("New devices", "Dispozitive noi"), "new"));
+        if (catalog?.devices.some(linked)) group.append(new Option(tr("Linked devices", "Dispozitive asociate"), "linked"));
+        for (const [key, caption] of Object.entries(categories)) {
+          if (categoryKeys.has(key)) group.append(new Option(caption, "discovery:" + key));
+        }
+        mode.append(group);
       }
+      // The selected source may have disappeared since the last refresh.
+      mode.value = ui.mode || "all";
+      if (!mode.value) mode.value = "all";
       const render = () => {
+        // A saved entity is a temporary focus. Keep manual searches across filters.
+        if (ui.mode !== mode.value && ui.focusSaved) search.value = "";
+        if (ui.mode !== mode.value || ui.search !== search.value) {
+          ui.focusSaved = false;
+          ui.limits = {};
+        }
+        ui.limits ??= {};
+        ui.folded ??= new Set();
         ui.mode = mode.value;
         ui.search = search.value;
         const needle = ui.search.trim().toLocaleLowerCase();
+        const byDevice = catalog && ["discovery", "new", "linked"].includes(mode.value);
+        review.hidden = mode.value !== "new" || !!needle;
         list.replaceChildren();
         const matches = rules.filter(
           (r) =>
@@ -2211,26 +2985,30 @@
               (mode.value === "manual" && r.custom) ||
               (mode.value === "active" && r.active) ||
               (mode.value === "missing" && r.missing) ||
-              (mode.value === "floorplan" && r.source === "floorplan") ||
-              (mode.value === "network" && r.source === "network") ||
-              (mode.value === "server" && r.source === "server") ||
-              (mode.value === "reminder" && r.source === "reminder") ||
+              mode.value === r.source ||
+              (mode.value === "new" && devices.get(r.device_key)?.new) ||
+              (mode.value === "linked" && linked(devices.get(r.device_key))) ||
+              (r.source === "discovery" && mode.value === "discovery:" + r.category) ||
               (mode.value === "on" && r.enabled) ||
               (mode.value === "off" && !r.enabled)) &&
             (!needle ||
               [
                 r.entity_id,
+                r.diagnostic_ref,
                 r.name,
+                r.integration,
+                devices.get(r.device_key)?.name,
                 this.alertName(r),
                 this.alertCondition(r),
                 this.alertLevel(r.severity),
+                categories[r.category],
               ]
                 .join(" ")
                 .toLocaleLowerCase()
                 .includes(needle)),
         );
-        ops.hidden = matches.length === 0 || new Set(matches.map((r) => r.severity)).size === 1;
         if (!matches.length) {
+          ops.hidden = true;
           list.append(
             el(
               "p",
@@ -2245,18 +3023,34 @@
           );
           return;
         }
-        for (const sev of this.alertLevels()) {
-          const rows = matches.filter((r) => r.severity === sev);
-          if (!rows.length) continue;
-          const group = el("details", "alert-group");
-          group.style.setProperty("--level", this.alertColor(sev));
-          group.dataset.severity = sev;
+        // Combine matching physical devices across integrations without
+        // merging individual rules, sources, timing or confirmations.
+        const buckets = new Map();
+        for (const rule of matches) {
+          const key = byDevice ? (rule.device_key || rule.entity_id || "system") : rule.severity;
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(rule);
+        }
+        const groups = byDevice
+          ? [...buckets.keys()].sort((a,b) => {
+              const x = devices.get(a), y = devices.get(b);
+              return Number(!!y?.new) - Number(!!x?.new) || (x?.name || a).localeCompare(y?.name || b);
+            })
+          : this.alertLevels().filter(k => buckets.has(k));
+        ops.hidden = groups.length < 2;
+        const appendGroup = key => {
+          const rows = buckets.get(key), device = byDevice && devices.get(key);
+          const group = el("details", byDevice ? "alert-group device-rules" : "alert-group");
+          const groupKey = byDevice ? "device." + key : key;
+          if (!byDevice) group.style.setProperty("--level", this.alertColor(key));
+          group.dataset.severity = groupKey;
           const narrowed = !!needle || mode.value !== "all";
-          group.open = narrowed || !ui.closed.has(sev);
+          group.open = byDevice ? !!needle || !ui.folded.has(groupKey) : narrowed || !ui.closed.has(key);
           group.ontoggle = () => {
-            if (!group.isConnected || narrowed) return;
-            if (group.open) ui.closed.delete(sev);
-            else ui.closed.add(sev);
+            if (!group.isConnected || (byDevice ? !!needle : narrowed)) return;
+            const closed = byDevice ? ui.folded : ui.closed;
+            if (group.open) closed.delete(groupKey);
+            else closed.add(groupKey);
           };
           const head = el("summary"),
             header = el("div", "summary-info"),
@@ -2266,49 +3060,73 @@
             enabled + " / " + rows.length + " enabled · " + active + " active",
             enabled + " / " + rows.length + " activate · " + active + " în curs",
           );
-          header.append(el("span", "", this.alertLevel(sev)), el("small", "", counts));
+          if (byDevice) {
+            head.append(this.icon(device ? "devices" : "home-assistant"));
+            const name = device?.name || (key === "system" ? categories.system : key);
+            header.append(el("span", "", (device?.new ? tr("New · ", "Nou · ") : "") + name));
+            if (device?.integrations?.length) header.append(el("small", "", device.integrations.join(" · ")));
+          } else header.append(el("span", "", this.alertLevel(key)));
+          header.append(el("small", "", counts));
           head.append(header);
           group.append(head);
-          for (const row of rows) group.append(this.alertRuleRow(row, ui));
+          // Keep the entire catalogue searchable, but construct controls in
+          // batches. Some installations have thousands of entities.
+          let shown = 0;
+          const batch = 120;
+          const appendRows = (limit) => {
+            const end = Math.min(rows.length, limit);
+            while (shown < end) group.append(this.alertRuleRow(rows[shown++], ui, categories, byDevice));
+            if (shown >= rows.length) return;
+            const left = rows.length - shown;
+            const more = this.act(tr(
+              "Show more · " + left + " remaining",
+              "Arată mai multe · " + left + " rămase",
+            ), () => {
+              const start = shown;
+              more.remove();
+              ui.limits[groupKey] = shown + batch;
+              appendRows(ui.limits[groupKey]);
+              group.querySelectorAll(".alert-row")[start]?.querySelector("button:enabled")?.focus({preventScroll:true});
+            }, "more-rules");
+            group.append(more);
+          };
+          appendRows(ui.limits[groupKey] || batch);
           list.append(group);
-        }
+        };
+        // A gateway can expose hundreds of devices, each with its own heading.
+        let shown = 0;
+        const appendGroups = limit => {
+          while (shown < Math.min(limit, groups.length)) appendGroup(groups[shown++]);
+          if (shown >= groups.length) return;
+          const more = this.act(tr("Show more devices", "Arată mai multe dispozitive") +
+            " · " + (groups.length - shown), () => {
+            const start = shown;
+            more.remove();
+            ui.limits.groups = shown + 30;
+            appendGroups(ui.limits.groups);
+            list.querySelectorAll("summary")[start]?.focus({preventScroll:true});
+          }, "more-rules");
+          list.append(more);
+        };
+        appendGroups(ui.limits.groups || 30);
       };
       search.oninput = mode.onchange = render;
       filter.append(search, mode);
-      tile.append(title, summary, filter, ops, list);
+      tile.append(title, summary);
+      if (discovered.length || catalog) {
+        tile.append(this.discoverySummary(ui, discovered, key => {
+          search.value = "";
+          mode.value = key;
+          render();
+          mode.focus();
+        }));
+      }
+      tile.append(filter, review, ops, list);
       render();
       return tile;
     }
-    editAlert(ui, rule = null) {
-      const tr = this.tr.bind(this),
-        modal = el("dialog", "rule-dialog"),
-        grid = el("div", "rule-grid"),
-        header = el(
-          "h2",
-          "",
-          rule ? tr("Edit alert", "Editează alerta") : tr("Add alert", "Adaugă alertă"),
-        );
-      modal.setAttribute("aria-label", header.textContent);
-      const field = (title, input, wide = false) => {
-        const label = el("label", wide ? "wide" : "");
-        label.append(el("span", "", title), input);
-        input.setAttribute("aria-label", title);
-        grid.append(label);
-        return input;
-      };
-      const text = (title, value = "", max = 255, wide = false) => {
-        const input = field(title, el("input"), wide);
-        input.type = "text";
-        input.autocomplete = "off";
-        input.maxLength = max;
-        input.value = value;
-        return input;
-      };
-      const select = (title, choices, current, wide = false) => {
-        const control = field(title, el("select"), wide);
-        for (const [k, v] of choices) control.add(new Option(v, k, false, current === k));
-        return control;
-      };
+    customEntityFields(rule, text, select) {
+      const tr = this.tr.bind(this);
       const name = text(tr("Alert name", "Numele alertei"), rule?.name || "", 70, true);
       const query = text(tr("Find an entity", "Caută o entitate"), "", 255, true);
       query.type = "search";
@@ -2354,11 +3172,10 @@
         hint.textContent = entity.value;
       };
       fill(rule?.entity_id || "");
-      const severity = select(
-        tr("Severity", "Severitate"),
-        this.alertLevels().map((k) => [k, this.alertLevel(k)]),
-        rule?.severity || "warning",
-      );
+      return { name, entity };
+    }
+    customConditionFields(rule, text, select) {
+      const tr = this.tr.bind(this);
       const comparison = select(
         tr("Condition", "Condiție"),
         [
@@ -2387,6 +3204,66 @@
       };
       comparison.onchange = refresh;
       refresh();
+      return { comparison, value };
+    }
+    editAlert(ui, rule = null) {
+      const tr = this.tr.bind(this),
+        modal = el("dialog", "rule-dialog"),
+        grid = el("div", "rule-grid"),
+        header = el(
+          "h2",
+          "",
+          rule ? tr("Edit alert", "Editează alerta") : tr("Add alert", "Adaugă alertă"),
+        );
+      modal.setAttribute("aria-label", header.textContent);
+      const field = (title, input, wide = false) => {
+        const label = el("label", wide ? "wide" : "");
+        label.append(el("span", "", title), input);
+        input.setAttribute("aria-label", title);
+        grid.append(label);
+        return input;
+      };
+      const text = (title, value = "", max = 255, wide = false) => {
+        const input = field(title, el("input"), wide);
+        input.type = "text";
+        input.autocomplete = "off";
+        input.maxLength = max;
+        input.value = value;
+        return input;
+      };
+      const select = (title, choices, current, wide = false) => {
+        const control = field(title, el("select"), wide);
+        for (const [k, v] of choices) control.add(new Option(v, k, false, current === k));
+        return control;
+      };
+      const discovered = rule?.source === "discovery";
+      const numeric = rule?.condition === "above" || rule?.condition === "below";
+      let name, entity, comparison, value;
+      if (discovered) {
+        const source = el("div", "wide");
+        source.append(
+          el("div", "timing-rule", this.alertName(rule)),
+          el("small", "entity-note", this.alertCondition(rule)),
+        );
+        grid.append(source);
+      } else {
+        ({ name, entity } = this.customEntityFields(rule, text, select));
+      }
+      const severity = select(
+        tr("Severity", "Severitate"),
+        this.alertLevels().map((k) => [k, this.alertLevel(k)]),
+        rule?.severity || "warning",
+        discovered && !numeric,
+      );
+      if (!discovered) {
+        ({ comparison, value } = this.customConditionFields(rule, text, select));
+      } else if (numeric) {
+        const direction = rule.condition === "above"
+          ? tr("Above", "Mai mare decât")
+          : tr("Below", "Mai mic decât");
+        value = text(direction + (rule.unit ? " (" + rule.unit + ")" : ""), rule.value, 100);
+        value.inputMode = "decimal";
+      }
       const { hold, cooldown } = this.timingFields(grid, rule);
       // A deliberate value, including zero, survives changes elsewhere in the form.
       if (!rule) {
@@ -2416,18 +3293,28 @@
       };
       message.oninput = meter;
       meter();
+      if (discovered && rule.condition === "system")
+        message.parentElement.append(el("small", "entity-note", tr(
+          "Only this fixed text is sent. Notification content and repair details stay in Home Assistant.",
+          "Se trimite doar acest text fix. Conținutul notificărilor și detaliile reparațiilor rămân în Home Assistant.",
+        )));
       const footer = el("div", "rule-foot"),
         error = el("div", "rule-error"),
         feedback = el(
           "p",
           "",
-          tr(
+          discovered ? tr(
+            "Saving or restoring defaults turns this alert off. Review the SMS text, then enable it again.",
+            "Salvarea sau restabilirea valorilor implicite dezactivează alerta. Verifică textul SMS și activeaz-o din nou.",
+          ) : tr(
             "Saved alerts start disabled. Turn one on after checking the number and text.",
             "Alertele salvate sunt inițial inactive. Activează-le după ce verifici numărul și textul.",
           ),
         );
       error.setAttribute("role", "alert");
       const close = () => modal.close();
+      const configure = (payload) =>
+        this.alertChange(ui, { operation: "configure", id: rule.id, rule: payload }, modal, error);
       grid.addEventListener("input", () => {
         error.textContent = "";
       });
@@ -2436,19 +3323,24 @@
           error.textContent = message;
           field.focus();
         };
-        if (!name.value.trim()) return invalid(name, tr("Enter a name.", "Introdu un nume."));
-        if (!entity.value || !this.hass.states[entity.value])
+        if (!discovered && !name.value.trim()) return invalid(name, tr("Enter a name.", "Introdu un nume."));
+        if (!discovered && (!entity.value || !this.hass.states[entity.value]))
           return invalid(entity, tr("Choose an existing entity.", "Alege o entitate existentă."));
-        let target = value.value.trim();
-        if (!target)
+        let target = value?.value.trim();
+        if (value && !target)
           return invalid(value, tr("Enter a state or threshold.", "Introdu starea sau pragul."));
-        if (comparison.value !== "equals") {
+        if (discovered ? numeric : comparison.value !== "equals") {
           target = target.replace(",", ".");
           if (
             !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(target) ||
             !Number.isFinite(Number(target))
           )
             return invalid(value, tr("Enter a numeric threshold.", "Introdu un prag numeric."));
+          if (discovered && rule.unit === "%" && (Number(target) < 0 || Number(target) > 100))
+            return invalid(value, tr(
+              "Enter a percentage from 0 to 100.",
+              "Introdu un procent între 0 și 100.",
+            ));
         }
         if (!hold.reportValidity() || !cooldown.reportValidity()) return;
         if (!message.value.trim() || !meter())
@@ -2457,18 +3349,22 @@
             tr("Enter text that fits one SMS.", "Introdu un text care încape într-un SMS."),
           );
         const payload = {
-          name: name.value.trim(),
-          entity_id: entity.value,
           severity: severity.value,
-          condition: comparison.value,
-          value: target,
           hold_seconds: hold.valueAsNumber,
           cooldown_minutes: cooldown.valueAsNumber,
           message: message.value.trim(),
         };
+        if (value) payload.value = target;
+        if (discovered) return configure(payload);
+        payload.name = name.value.trim();
+        payload.entity_id = entity.value;
+        payload.condition = comparison.value;
         this.saveAlert(ui, rule, payload, modal, error);
       };
-      if (rule) {
+      if (discovered) {
+        if (rule.overridden || rule.timing_overridden)
+          footer.append(this.act(tr("Restore defaults", "Restabilește valorile implicite"), () => configure({})));
+      } else if (rule) {
         const remove = () => {
           this.confirm(
             tr("Delete alert", "Șterge alerta"),
@@ -2494,6 +3390,7 @@
       );
       footer.append(actions);
       modal.append(header, grid, feedback, error, footer);
+      modal.oncancel = event => { if (ui.saving) event.preventDefault(); };
       modal.onclose = () => modal.remove();
       this.shadowRoot.append(modal);
       modal.showModal();
@@ -2687,6 +3584,16 @@
       return (this.ro ? rule.name_ro : null) || rule.name || rule.entity_id;
     }
     alertCondition(rule) {
+      if (rule.source === "discovery") {
+        if (rule.condition === "system")
+          return rule.value === "notifications"
+            ? this.tr("New persistent notification from another source", "Notificare persistentă nouă de la altă sursă")
+            : this.tr("New active Home Assistant repair", "Reparație activă nouă în Home Assistant");
+        if (rule.condition === "equals")
+          return rule.entity_id + " · " + this.tr("State is ", "Starea este ") + rule.value;
+        return rule.entity_id + (rule.condition === "above" ? " > " : " < ") +
+          rule.value + (rule.unit ? " " + rule.unit : "");
+      }
       if (rule.description) return (this.ro && rule.description_ro) || rule.description;
       const condition = { equals: "=", below: "<", above: ">" }[rule.condition] || "=";
       const entity = this.hass.states[rule.entity_id];
@@ -2696,9 +3603,12 @@
     toggleAlert(ui, rule) {
       const tr = this.tr.bind(this);
       const change = () =>
-        this.alertChange(ui, { operation: "toggle", id: rule.id, enabled: !rule.enabled });
+        this.alertChange(ui, {
+          operation: "toggle", id: rule.id, enabled: !rule.enabled,
+          ...(!rule.enabled && rule.preview ? { preview: rule.preview } : {}),
+        });
       if (rule.enabled) return change();
-      if (rule.missing === true) return;
+      if (rule.missing || rule.shadowed) return;
       const title = tr("Enable alert", "Activează alerta");
       const note = tr(
         "Future matches can send a billable SMS to your default recipient.",
@@ -2721,6 +3631,37 @@
         modal,
         error,
       );
+    }
+    discoveryError(reason, review) {
+      const tr = this.tr.bind(this);
+      // HA can supply a translation key or just the service's English message.
+      // Never display arbitrary exception text returned by a gateway.
+      const key = reason?.translation_key || reason?.translationKey;
+      const message = String(reason?.message || "");
+      if (review) {
+        return key === "discovery_devices_changed" || message.includes("The new device list changed")
+          ? tr("The list changed. No devices were marked. Review the refreshed list and confirm again.",
+              "Lista s-a schimbat. Niciun dispozitiv nu a fost marcat. Verifică lista actualizată și confirmă din nou.")
+          : tr("Could not confirm the review. Check the refreshed device list before trying again.",
+              "Nu am putut confirma verificarea. Consultă lista actualizată înainte de a reîncerca.");
+      }
+      if (key === "discovery_filters_changed" || message.includes("Discovery filters changed"))
+        return tr("Filters changed elsewhere. Review the latest settings with your edits before saving.",
+          "Filtrele s-au schimbat în altă sesiune. Verifică setările actuale și modificările tale înainte de salvare.");
+      if (key === "discovery_selection_missing" || message.includes("A selected exclusion is no longer available"))
+        return tr("A selected source disappeared. Review the sources and remove the missing one or wait for it to return.",
+          "O sursă selectată a dispărut. Verifică lista și debifează sursa lipsă sau așteaptă să reapară.");
+      if (key === "discovery_invalid_exclusions" || message.includes("Select each exclusion"))
+        return tr("Check the exclusions. Select each source only once.",
+          "Verifică excluderile. Selectează fiecare sursă o singură dată.");
+      if (key === "discovery_invalid_filters" || message.includes("Check the discovery settings"))
+        return tr("Check your filters and enter a whole number of days from 1 to 365.",
+          "Verifică filtrele și introdu un număr întreg de zile între 1 și 365.");
+      if (key === "discovery_invalid_request" || message.includes("Reopen discovery"))
+        return tr("Discovery needs an updated list. Review changes before saving.",
+          "Descoperirea necesită o listă actualizată. Verifică modificările înainte de salvare.");
+      return tr("Could not confirm the save. Your edits are still here. Review the saved filters before trying again.",
+        "Salvarea nu a putut fi confirmată. Modificările tale s-au păstrat. Verifică filtrele salvate înainte de a reîncerca.");
     }
     async alertChange(ui, params, modal, error) {
       const tr = this.tr.bind(this),
@@ -2746,21 +3687,31 @@
           ui.search = "";
           ui.closed.delete(params.rule.severity);
         }
+        let canEnable = true;
+        if (params.operation === "configure") {
+          // A changed rule can move severity groups or drop out of Enabled.
+          const saved = data.rules.find(r => r.id === params.id);
+          ui.mode = saved ? "discovery:" + saved.category : "all";
+          ui.search = saved?.entity_id || "";
+          ui.focusSaved = Boolean(ui.search);
+          canEnable = saved && !saved.shadowed && !saved.missing;
+        }
+        ui.reviewError = null;
+        if (params.operation === "review") ui.mode = "discovery";
         ui.data = data;
-        const text =
-          params.operation === "timing"
-            ? tr("Timing saved.", "Temporizare salvată.")
-            : params.operation === "save"
-              ? tr(
-                  "Saved. Enable the rule to receive SMS alerts.",
-                  "Regula a fost salvată. Activeaz-o pentru a primi alerte SMS.",
-                )
-              : params.operation === "delete"
-                ? tr("Rule deleted.", "Regulă ștearsă.")
-                : params.enabled
-                  ? tr("Alert enabled.", "Alertă activată.")
-                  : tr("Alert disabled.", "Alertă dezactivată.");
-        ui.feedback = text;
+        const saved = canEnable ? tr(
+          "Saved. Enable the rule to receive SMS alerts.",
+          "Regula a fost salvată. Activeaz-o pentru a primi alerte SMS.",
+        ) : tr("Settings saved.", "Setări salvate.");
+        ui.feedback = {
+          filters: tr("Discovery filters saved.", "Filtrele de descoperire au fost salvate."),
+          review: tr("Devices marked as reviewed.", "Dispozitivele au fost marcate ca verificate."),
+          timing: tr("Timing saved.", "Temporizare salvată."),
+          save: saved,
+          configure: saved,
+          delete: tr("Rule deleted.", "Regulă ștearsă."),
+          toggle: params.enabled ? tr("Alert enabled.", "Alertă activată.") : tr("Alert disabled.", "Alertă dezactivată."),
+        }[params.operation];
         ui.showNotice = !["toggle", "timing"].includes(params.operation);
         this.paintAlerts(ui);
         if (!ui.showNotice) {
@@ -2769,15 +3720,26 @@
             if (b.dataset.key === params.id) b.focus({ preventScroll: true });
           });
         } else link.scrollTop = 0;
-      } catch {
+      } catch (reason) {
+        if (n !== this.seq || !root.isConnected) return;
         ui.feedback = null;
-        const text = tr(
+        const review = params.operation === "review";
+        const text = review || params.operation === "filters" ? this.discoveryError(reason, review) : tr(
           "Could not verify this change. Refresh the list before trying again.",
           "Nu s-a putut confirma modificarea. Actualizează lista înainte de a reîncerca.",
         );
-        if (error && modal?.open) error.textContent = text;
+        if (error && modal?.open) {
+          error.textContent = text;
+          if (params.operation === "filters") ui.filters?.failed();
+        }
         else if (root.isConnected) {
-          ui.error = text;
+          if (review) {
+            ui.reviewError = text;
+            ui.waitForReview = true;
+            // Invalidate any read started before the rejected confirmation.
+            ui.data = {...ui.data};
+            this.watchAlerts(ui, true);
+          } else ui.error = text;
           this.paintAlerts(ui);
           link.scrollTop = 0;
         }
@@ -2802,6 +3764,7 @@
           "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)";
       if (ui.feedback) status.textContent = ui.feedback;
       root.append(status);
+      if (ui.reviewError) root.append(el("div", "callout error wide", ui.reviewError));
       if (ui.error) root.append(el("div", "callout error wide", ui.error));
       if (ui.data) {
         this.pendingAlerts(ui);
@@ -2837,7 +3800,7 @@
         !this.busy &&
         !ui.saving &&
         !ui.error &&
-        !this.shadowRoot.querySelector("dialog");
+        (!this.shadowRoot.querySelector("dialog") || ui.filters?.modal.open);
       if (!active()) return;
       this.watchUi = ui;
       if (ui.refreshing) {
@@ -2855,9 +3818,21 @@
           if (!active() || !idle() || ui.data !== previous) return;
           this.receiveAlerts(ui, next);
           root.querySelector(".alert-stale")?.remove();
-          // Keep the search caret and filters untouched even when an alert
-          // appears or clears while the user is looking for a rule.
-          if (root.querySelector("input:focus,select:focus,textarea:focus")) {
+          if (ui.filters?.modal.open) {
+            // The dialog lives outside the list and owns the pending selections.
+            // Do not recreate any form elements when HA updates a countdown.
+            ui.filters.sync(next.discovery);
+            ui.data = next;
+            ui.partial = true;
+            if (next.rules.some(r => r.pending) || root.querySelector(".alert-queue"))
+              this.pendingAlerts(ui, next);
+            return;
+          }
+          // Avoid interrupting typing or an open picker. The discovery
+          // shortcuts focus the closed filter, which must keep refreshing.
+          const filter = root.querySelector(".filter select:focus");
+          if (root.querySelector("input:focus,textarea:focus") ||
+              (filter && CSS.supports("selector(select:open)") && filter.matches(":open"))) {
             if (next.rules.some(r => r.pending) || root.querySelector(".alert-queue")) {
               this.pendingAlerts(ui, next);
               ui.partial = true;
@@ -2865,7 +3840,8 @@
             return;
           }
           if (
-            !ui.partial && JSON.stringify(next.rules) === JSON.stringify(previous.rules) &&
+            !ui.partial && !ui.waitForReview && JSON.stringify(next.discovery) === JSON.stringify(previous.discovery) &&
+            JSON.stringify(next.rules) === JSON.stringify(previous.rules) &&
             JSON.stringify(next.history) === JSON.stringify(previous.history)
           )
             return;
@@ -2874,10 +3850,10 @@
           const focused = this.shadowRoot.activeElement;
           const key = focused?.dataset.key;
           const selected = focused?.closest?.(".alert-group")?.dataset.severity;
-          const open = [...root.querySelectorAll(".alert-group")].map((d) => [
+          const open = new Map([...root.querySelectorAll(".alert-group")].map((d) => [
             d.dataset.severity,
             d.open,
-          ]);
+          ]));
           const expanded = root.querySelector(".alert-notify")?.open;
           const before = [...root.querySelectorAll(".alert-row")].find(
             (row) => row.getBoundingClientRect().bottom >= frame.getBoundingClientRect().top,
@@ -2885,12 +3861,12 @@
           const anchor = before?.querySelector("[role=switch]")?.dataset.key;
           const top = before?.getBoundingClientRect().top;
           ui.data = next;
+          ui.waitForReview = false;
           this.paintAlerts(ui);
-          for (const [severity, state] of open) {
-            const group = [...root.querySelectorAll(".alert-group")].find(
-              (d) => d.dataset.severity === severity,
-            );
-            if (group) group.open = state;
+          const groups = [...root.querySelectorAll(".alert-group")];
+          for (const group of groups) {
+            const state = open.get(group.dataset.severity);
+            if (state !== undefined) group.open = state;
           }
           if (expanded && root.querySelector(".alert-notify"))
             root.querySelector(".alert-notify").open = true;
@@ -2899,12 +3875,14 @@
           const target = toggles.find((btn) => btn.dataset.key === anchor)?.closest(".alert-row");
           if (scroll > 0 && target && target.offsetHeight && top < frame.getBoundingClientRect().bottom)
             frame.scrollTop += target.getBoundingClientRect().top - top;
-          if (key) {
-            const buttons = focused.classList.contains("rule-time") ? [...root.querySelectorAll(".rule-time")] : toggles;
+          if (filter) {
+            root.querySelector(".filter select")?.focus({ preventScroll: true });
+          } else if (key) {
+            const buttons = focused.classList.contains("rule-time") ? [...root.querySelectorAll(".rule-time")]
+              : focused.classList.contains("rule-edit") ? [...root.querySelectorAll(".rule-edit")] : toggles;
             buttons.find(btn => btn.dataset.key === key)?.focus({ preventScroll: true });
           } else if (selected && focused?.tagName === "SUMMARY") {
-            [...root.querySelectorAll(".alert-group")]
-              .find((d) => d.dataset.severity === selected)
+            groups.find((d) => d.dataset.severity === selected)
               ?.querySelector("summary")
               ?.focus({ preventScroll: true });
           }
@@ -3011,6 +3989,22 @@
         },
       );
     }
+    trafficTimeout(stage) {
+      const stages = {
+        prepare: this.tr("while preparing the request", "la pregătirea cererii"),
+        connect: this.tr("while connecting to the router", "la conectarea la router"),
+        send: this.tr("while sending the request", "la trimiterea cererii"),
+        headers: this.tr("while waiting for response headers", "în așteptarea antetelor răspunsului"),
+        body: this.tr("while reading the response body", "la citirea conținutului răspunsului"),
+        decode: this.tr("while decoding the response", "la decodarea răspunsului"),
+        login: this.tr("while renewing the session", "la reînnoirea sesiunii"),
+      };
+      return this.tr("The client traffic check timed out", "Verificarea traficului clienților a expirat") +
+        (Object.hasOwn(stages, stage) ? " " + stages[stage] : "") + ". " + this.tr(
+          "Native readings are preserved. The next eligible poll will check for missing rates.",
+          "Valorile citite direct de la Deco se păstrează. Vitezele lipsă vor fi verificate la următoarea interogare eligibilă.",
+        );
+    }
     webChecks(tile, web) {
       const stamp = this.date(web.checked, true);
       if (stamp) this.rows(tile, [[web.satellites
@@ -3071,10 +4065,14 @@
       }
       if (web.traffic && web.traffic !== "skipped" && Number.isFinite(web.traffic_timeout_seconds) && Number.isFinite(web.traffic_limit_seconds)) {
         const wait = this.fmt(web.traffic_timeout_seconds, " s"), total = this.fmt(web.traffic_limit_seconds, " s");
-        tile.append(el("small", "", this.tr(
-          "Traffic limits · " + wait + " per wait · " + total + " total",
-          "Limite pentru trafic · " + wait + " pe citire · " + total + " în total",
-        )));
+        const limits = [this.tr("Traffic limits", "Limite pentru trafic")];
+        if (Number.isFinite(web.traffic_connect_timeout_seconds)) {
+          const connect = this.fmt(web.traffic_connect_timeout_seconds, " s");
+          limits.push(this.tr("Connect and send up to " + connect + " each", "Conectare și trimitere de cel mult " + connect + " fiecare"));
+        }
+        limits.push(this.tr(wait + " per read wait", wait + " la fiecare citire"),
+          this.tr(total + " total per request", total + " în total pe cerere"));
+        tile.append(el("small", "", limits.join(" · ")));
       }
       if (web.status === "certificate_changed")
         tile.append(el("p", "callout error", this.tr(
@@ -3086,6 +4084,8 @@
           "Check the owner password before re-enabling web readings.",
           "Verifică parola proprietarului înainte de a reactiva citirile web.",
         )));
+      else if (web.traffic === "timeout")
+        tile.append(el("p", "callout", this.trafficTimeout(web.traffic_timeout_stage)));
       else if (web.performance === "ok" && failures.has(web.traffic))
         tile.append(el("p", "callout", this.tr(
           "The performance check succeeded. The web interface did not return current client traffic.",
@@ -3531,6 +4531,7 @@
     render() {
       clearInterval(this.countdown);
       this.watchUi = null;
+      this.clearAddresses();
       const root = el("div", "wrap"),
         header = el("header"),
         main = el("main");
@@ -3563,10 +4564,15 @@
         select.disabled = locked || this.busy || this.gateways.length === 1;
         select.onchange = () => {
           this.gw = this.gateways.find((g) => g.entry_id === select.value);
+          this.unitKey = null;
           this.info = null;
           this.go(this.tab);
         };
-        header.append(select);
+        if (this.tab !== "units" || this.gateways.length > 1) header.append(select);
+      }
+      if (this.tab === "units") {
+        this.units(root, header, main);
+        return;
       }
       if (!this.gw) {
         main.append(
@@ -3574,6 +4580,10 @@
         );
         return;
       }
+      const back = this.act(this.tr("Deco units", "Unități Deco"), () => this.go("units"), "units-back");
+      back.prepend(icon("previous"));
+      back.disabled ||= locked;
+      header.insertBefore(back, header.querySelector("h1"));
       this.tabs(root, locked);
       if (this.tab !== "sms") {
         this.hub(main);

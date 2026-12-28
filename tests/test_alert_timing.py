@@ -6,9 +6,11 @@ import asyncio
 import json
 import unittest
 from copy import deepcopy
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.core import CoreState, State
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.tplink_deco_sms import alert_rules as rules
@@ -69,6 +71,7 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
             "binary_sensor.alarm": SimpleNamespace(state="off", attributes={}),
         }
         self.hass = SimpleNamespace(
+            is_stopping=False,
             loop=SimpleNamespace(call_soon=Mock(), call_later=self.call_later),
             bus=Mock(),
             states=SimpleNamespace(get=self.states.get, async_all=lambda domain: []),
@@ -196,6 +199,267 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
                 data={"entity_id": rules.FLOOR, "old_state": old, "new_state": new}
             )
         )
+
+    def suggestion(self, state, category):
+        self.states[state.entity_id] = state
+        self.hass.states.async_all = lambda domain: [
+            s
+            for s in self.states.values()
+            if isinstance(s, State) and s.domain == domain
+        ]
+        return next(
+            row
+            for row in self.engine.listing()["rules"]
+            if row["source"] == "discovery"
+            and row["entity_id"] == state.entity_id
+            and row["category"] == category
+        )
+
+    def report(self, rule, value, **attributes):
+        eid = rule["entity_id"]
+        old = self.states[eid]
+        new = self.states[eid] = State(eid, value, {**old.attributes, **attributes})
+        self.engine._changed(
+            SimpleNamespace(data={"entity_id": eid, "old_state": old, "new_state": new})
+        )
+
+    def smoke(self, value="off"):
+        return self.suggestion(
+            State(
+                "binary_sensor.smoke",
+                value,
+                {"device_class": "smoke", "friendly_name": "Kitchen"},
+            ),
+            "safety",
+        )
+
+    async def test_discovered_alarm_reconnect_is_not_a_new_incident(self):
+        rule = self.smoke("on")
+        await self.toggle(rule["id"])
+        for state in ("unknown", "unavailable"):
+            self.report(rule, state)
+            self.report(rule, "on")
+            await self.advance(0)
+            self.send.assert_not_called()
+        self.report(rule, "off")
+        self.report(rule, "on")
+        await self.advance(0)
+        self.send.assert_called_once_with(RECIPIENT, rule["message"])
+
+    async def test_discovered_threshold_requires_a_finite_previous_sample(self):
+        rule = self.suggestion(
+            State(
+                "sensor.cell",
+                "12",
+                {"device_class": "battery", "unit_of_measurement": "%"},
+            ),
+            "battery",
+        )
+        await self.toggle(rule["id"])
+        for state in ("unknown", "unavailable", "NaN", "inf", "invalid"):
+            self.report(rule, state)
+            self.report(rule, "12")
+            await self.advance(0)
+            self.send.assert_not_called()
+        self.report(rule, "21")
+        self.report(rule, "19")
+        await self.advance(0)
+        self.send.assert_called_once_with(RECIPIENT, rule["message"])
+
+    async def test_discovery_confirmation_cannot_arm_a_stale_preview(self):
+        rule = self.smoke()
+        key = rule["id"]
+
+        async def confirm(row):
+            self.assertIsInstance(row["preview"], str)
+            await self.engine.change(
+                {
+                    "id": key,
+                    "operation": "toggle",
+                    "enabled": True,
+                    "preview": row["preview"],
+                }
+            )
+
+        self.report(rule, "off", friendly_name="Garage")
+        with self.assertRaises(ServiceValidationError):
+            await confirm(rule)
+        self.assertNotIn(key, self.engine.enabled)
+        renamed = self.row(key)
+        self.assertNotEqual(renamed["message"], rule["message"])
+        await self.edit(key, timing(7, 5))
+        with self.assertRaises(ServiceValidationError):
+            await confirm(renamed)
+        self.assertNotIn(key, self.engine.enabled)
+        await confirm(self.row(key))
+        self.report(rule, "on")
+        await self.advance(6)
+        self.send.assert_not_called()
+        await self.advance(1)
+        self.send.assert_called_once_with(RECIPIENT, renamed["message"])
+
+    async def test_discovery_configure_validates_before_changing_a_pending_rule(self):
+        rule = self.suggestion(
+            State(
+                "sensor.cell",
+                "25",
+                {"device_class": "battery", "unit_of_measurement": "%"},
+            ),
+            "battery",
+        )
+        key = rule["id"]
+        await self.toggle(key)
+        await self.edit(key, timing(15, 9))
+        self.report(rule, "19")
+        pending = self.engine.pending[key]
+        change = {"id": key, "operation": "configure"}
+        valid = dict(
+            timing(8, 20), severity="critical", message="Change cell", value="24.5"
+        )
+        snapshot = deepcopy(self.engine.snapshot())
+        for invalid in (
+            {"value": "101"},
+            {"value": "NaN"},
+            {"value": "-0.5"},
+            {"value": 20},
+            {"message": "ø" * 161},
+            {"message": None},
+            {"severity": "urgent"},
+            {"cooldown_minutes": False},
+            {"hold_seconds": 86401},
+            {"entity_id": "sensor.other"},
+            {"condition": "above"},
+            {"recipient": "other"},
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(ServiceValidationError),
+            ):
+                await self.engine.change({**change, "rule": {**valid, **invalid}})
+        for payload in (
+            {"enabled": True},
+            {"id": self.offline},
+            {"id": "missing"},
+            {"rule": {"message": "Incomplete"}},
+        ):
+            with self.assertRaises(ServiceValidationError):
+                await self.engine.change({**change, "rule": valid, **payload})
+        self.assertIs(self.engine.pending[key], pending)
+        self.assertEqual(self.engine.snapshot(), snapshot)
+        await self.engine.change({**change, "rule": valid})
+        self.assertTrue(pending.cancelled)
+        self.assert_timing(key, 8, 20, enabled=False)
+        await self.advance(15)
+        self.send.assert_not_called()
+        await self.toggle(key)
+        await self.restart()
+        self.assert_timing(key, 8, 20, enabled=True)
+        self.assertEqual(self.row(key)["value"], "24.5")
+        await self.engine.change({**change, "rule": {}})
+        self.assert_timing(key, 0, 15, enabled=False)
+        self.assertEqual(self.row(key)["value"], "20")
+        self.assertFalse(self.row(key)["overridden"])
+        self.assertEqual(self.row(key)["message"], rule["message"])
+
+    async def test_discovery_guard_blocks_removed_and_replaced_sources(self):
+        rule = self.smoke()
+        key = rule["id"]
+        await self.toggle(key)
+        self.report(rule, "on")
+        self.before_reserve = lambda: self.states.pop(rule["entity_id"])
+        await self.advance(0)
+        self.assertTrue(self.row(key)["missing"])
+        self.assertNotIn(key, self.engine.last)
+        self.smoke()
+        self.report(rule, "on")
+        self.before_reserve = lambda: self.states.update(
+            {rule["entity_id"]: State(rule["entity_id"], "on", {"device_class": "gas"})}
+        )
+        await self.advance(0)
+        self.assertTrue(self.row(key)["missing"])
+        self.assertNotIn(key, self.engine.last)
+        self.send.assert_not_called()
+
+    async def test_floor_plan_takes_over_pending_discovery_without_replay(self):
+        rule = self.smoke()
+        key = rule["id"]
+        await self.toggle(key)
+        await self.edit(key, timing(15, 10))
+        self.report(rule, "on")
+        self.assertIn(key, self.engine.pending)
+        self.definitions.append(
+            {"entity": rule["entity_id"], "kind": "state", "values": ["on"]}
+        )
+        floor = next(
+            r["id"]
+            for r in self.engine.listing()["rules"]
+            if r["source"] == "floorplan" and r["entity_id"] == rule["entity_id"]
+        )
+        await self.toggle(floor)
+        self.assertNotIn(key, self.engine.pending)
+        self.assertTrue(self.row(key)["shadowed"])
+        await self.toggle(floor, False)
+        self.assertFalse(self.row(key)["shadowed"])
+        await self.advance(15)
+        self.send.assert_not_called()
+        self.report(rule, "off")
+        self.report(rule, "on")
+        await self.advance(15)
+        self.send.assert_called_once_with(RECIPIENT, rule["message"])
+
+    async def test_shutdown_blocks_both_waiting_and_new_discoveries(self):
+        rule = self.smoke()
+        await self.toggle(rule["id"])
+        self.report(rule, "on")
+        self.assertIn(rule["id"], self.engine.pending)
+        self.before_reserve = lambda: setattr(self.hass, "is_stopping", True)
+        await self.advance(0)
+        self.assertTrue(self.hass.is_stopping)
+        self.assertNotIn(rule["id"], self.engine.last)
+        self.report(rule, "off")
+        self.report(rule, "on")
+        self.assertFalse(self.engine.pending)
+        self.send.assert_not_called()
+
+    async def test_listener_refresh_coalesces_without_delaying_cancellation(self):
+        rule = self.smoke()
+        await self.toggle(rule["id"])
+        self.hass.loop.call_soon = asyncio.get_running_loop().call_soon
+        refresh = self.co.async_update_listeners
+        refresh.reset_mock()
+        self.report(rule, "on")
+        self.assertIn(rule["id"], self.engine.pending)
+        self.report(rule, "off")
+        self.assertFalse(self.engine.pending)
+        await asyncio.sleep(0)
+        refresh.assert_called_once()
+        self.report(rule, "on")
+        await asyncio.sleep(0)
+        self.assertEqual(refresh.call_count, 2)
+        await self.advance(0)
+        self.send.assert_called_once()
+
+    async def test_upgrade_v010_keeps_floorplan_timing_without_arming_discoveries(self):
+        await self.engine.stop()
+        selected = rules.floor_rules(self.hass)[self.offline]
+        settings = timing(18, 7)
+        self.saved = {
+            "enabled": {self.offline: {**selected, **settings}},
+            "timings": {self.offline: settings},
+            "custom": {},
+            "history": [],
+            "last": {self.offline: self.now - 600},
+        }
+        await self.start()
+        self.assertFalse(self.smoke("on")["enabled"])
+        self.assertEqual(set(self.engine.enabled), {self.offline})
+        self.assert_timing(self.offline, 18, 7, enabled=True)
+        self.assertEqual(self.engine.last[self.offline], self.now - 600)
+        self.publish()
+        await self.advance(17)
+        self.send.assert_not_called()
+        await self.advance(1)
+        self.send.assert_called_once_with(RECIPIENT, selected["message"])
 
     async def test_upgrade_migrates_armed_b15_rules_but_keeps_custom_timing_and_history(
         self,
@@ -332,6 +596,189 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.snapshot(), before)
         self.assertEqual(self.row(self.offline)["pending"], pending)
         self.send.assert_not_called()
+
+    async def test_upgrade_50_floor_plan_rules_with_six_enabled(self):
+        self.definitions[:] = [
+            {
+                "entity": f"binary_sensor.example_{i}",
+                "kind": "on" if i < 33 else "unavailable",
+                "severity": "critical"
+                if i < 23
+                else "warning"
+                if i < 33
+                else "unavailable",
+            }
+            for i in range(50)
+        ]
+        for definition in self.definitions:
+            self.states[definition["entity"]] = SimpleNamespace(
+                state="off", attributes={}
+            )
+        floor = list(rules.floor_rules(self.hass).values())
+        self.assertEqual(len(floor), 50)
+        for row in floor[:5] + [floor[33]]:
+            await self.toggle(row["id"])
+        await self.engine.stop()
+        self.saved.pop("catalog", None)
+        self.saved.pop("diagnostic_key", None)
+        await self.start()
+        safety = self.smoke()
+        catalog = self.engine.listing()["discovery"]
+        await self.engine.change(
+            {
+                "operation": "filters",
+                "preview": catalog["revision"],
+                "rule": {
+                    **catalog["settings"],
+                    "hide_unavailable": True,
+                    "entities": [safety["entity_id"]],
+                },
+            }
+        )
+        await self.restart()
+        self.assertEqual(len(self.engine.enabled), 6)
+        for i, row in enumerate(floor):
+            self.assert_timing(
+                row["id"],
+                15 if i >= 33 else 0,
+                5 if i < 23 else 15,
+                enabled=i < 5 or i == 33,
+            )
+        self.send.assert_not_called()
+
+    async def test_filters_preserve_armed_discoveries_and_floor_plan_countdowns(self):
+        safety = self.smoke()
+        await self.toggle(safety["id"])
+        await self.edit(safety["id"], timing(10, 20))
+        await self.toggle(self.offline)
+        self.publish()
+        self.report(safety, "on")
+        before = dict(self.engine.pending)
+        self.assertEqual(set(before), {safety["id"], self.offline})
+        catalog = self.engine.listing()["discovery"]
+        result = await self.engine.change(
+            {
+                "operation": "filters",
+                "preview": catalog["revision"],
+                "rule": {**catalog["settings"], "entities": [safety["entity_id"]]},
+            }
+        )
+        self.assertEqual(result["discovery"]["protected"], 1)
+        self.assertEqual(self.engine.pending, before)
+        self.assertEqual(self.engine.counts()["active_alerts"], 2)
+        self.assertTrue(self.row(safety["id"])["enabled"])
+        self.publish(None)
+        await self.advance(10)
+        self.send.assert_called_once_with(RECIPIENT, safety["message"])
+        await self.toggle(safety["id"], False)
+        self.assertEqual(self.engine.listing()["discovery"]["protected"], 1)
+        await self.edit(safety["id"], {})
+        self.assertNotIn(safety["id"], self.engine.sources())
+        await self.restart()
+        self.assertTrue(self.row(self.offline)["enabled"])
+        self.assertNotIn(safety["id"], self.engine.sources())
+        catalog = self.engine.listing()["discovery"]
+        await self.engine.change(
+            {"operation": "filters", "preview": catalog["revision"], "rule": {}}
+        )
+        self.assertFalse(self.row(safety["id"])["enabled"])
+
+    async def test_discovery_outage_clock_distinguishes_restart_from_reload(self):
+        eid = "camera.entry"
+
+        def unavailable():
+            return State(
+                eid,
+                "unavailable",
+                last_changed=datetime.fromtimestamp(self.now, tz=UTC),
+            )
+
+        self.suggestion(unavailable(), "availability")
+        catalog = self.engine.listing()["discovery"]
+        await self.engine.change(
+            {
+                "operation": "filters",
+                "preview": catalog["revision"],
+                "rule": {
+                    **catalog["settings"],
+                    "hide_unavailable": True,
+                    "unavailable_days": 1,
+                },
+            }
+        )
+        self.now += 86401
+        self.hass.state = CoreState.starting
+        self.states[eid] = unavailable()
+        await self.restart()
+        self.assertEqual(self.engine.listing()["discovery"]["hidden"]["unavailable"], 1)
+        # A later state change on a running host has stronger evidence than
+        # the previous saved timestamp, even if the entry was reloaded.
+        self.now += 60
+        self.hass.state = CoreState.running
+        self.states[eid] = unavailable()
+        await self.restart()
+        self.assertEqual(self.engine.listing()["discovery"]["hidden"]["unavailable"], 0)
+
+    async def test_upgrade_preserves_012_catalog_and_rejects_stale_concurrent_save(
+        self,
+    ):
+        safety = self.smoke()
+        await self.toggle(self.offline)
+        await self.edit(self.offline, timing(42, 9))
+        first = self.engine.listing()["discovery"]
+        saved = {**first["settings"], "entities": [safety["entity_id"]]}
+        await self.engine.change(
+            {"operation": "filters", "preview": first["revision"], "rule": saved}
+        )
+        await self.engine.stop()
+        self.saved.pop("diagnostic_key", None)
+        old = deepcopy(self.saved)
+        await self.start()
+        self.assertEqual(self.engine.snapshot()["catalog"], old["catalog"])
+        current = self.engine.listing()["discovery"]
+        self.assertEqual(current["settings"], saved)
+        self.assertEqual(current["hidden"]["excluded"], 2)
+        self.assertFalse(any(d["new"] for d in current["devices"]))
+        self.assert_timing(self.offline, 42, 9, enabled=True)
+        self.publish()
+        before = self.engine.pending[self.offline]
+        # Two editors use the same preview. The later write cannot erase
+        # the first editor's changes, and neither can reset the running timer.
+        commands = [
+            {
+                "operation": "filters",
+                "rule": {**saved, **change},
+                "preview": current["revision"],
+            }
+            for change in ({"filter_media": False}, {"unavailable_days": 14})
+        ]
+        results = await asyncio.gather(
+            *(self.engine.change(c) for c in commands), return_exceptions=True
+        )
+        self.assertIsInstance(results[0], dict)
+        self.assertIsInstance(results[1], ServiceValidationError)
+        self.assertEqual(results[1].translation_key, "discovery_filters_changed")
+        self.assertEqual(self.saved["catalog"]["settings"], commands[0]["rule"])
+        self.assertIs(self.engine.pending[self.offline], before)
+        self.send.assert_not_called()
+
+    async def test_filter_failure_leaves_live_options_and_approvals_untouched(self):
+        rule = self.smoke()
+        await self.toggle(rule["id"])
+        catalog = self.engine.listing()["discovery"]
+        before = deepcopy(self.engine.snapshot())
+        self.store.async_save.side_effect = OSError("Synthetic failure")
+        with self.assertRaises(OSError):
+            await self.engine.change(
+                {
+                    "operation": "filters",
+                    "preview": catalog["revision"],
+                    "rule": {**catalog["settings"], "filter_media": False},
+                }
+            )
+        self.assertEqual(self.engine.snapshot(), before)
+        self.assertEqual(self.engine.listing()["discovery"], catalog)
+        self.store.async_save.side_effect = self.save
 
     async def test_failed_storage_commit_does_not_change_live_settings(self):
         await self.toggle(self.offline)

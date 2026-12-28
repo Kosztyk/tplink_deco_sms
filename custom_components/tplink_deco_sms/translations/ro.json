@@ -904,5 +904,25 @@
         "setup": "Alege și verifică un satelit prin HTTPS"
       }
     }
+  },
+  "exceptions": {
+    "discovery_devices_changed": {
+      "message": "Lista dispozitivelor noi s-a schimbat. Verifică lista actualizată înainte de a marca dispozitivele ca verificate."
+    },
+    "discovery_filters_changed": {
+      "message": "Filtrele de descoperire au fost modificate în altă sesiune. Verifică filtrele salvate înainte de a salva din nou."
+    },
+    "discovery_invalid_exclusions": {
+      "message": "Selectează fiecare excludere o singură dată din listă."
+    },
+    "discovery_invalid_filters": {
+      "message": "Verifică setările de descoperire. Pentru comutatoare alege pornit sau oprit, iar pentru zile un număr întreg între 1 și 365."
+    },
+    "discovery_invalid_request": {
+      "message": "Redeschide lista de alerte descoperite și reîncearcă folosind previzualizarea curentă și câmpurile necesare."
+    },
+    "discovery_selection_missing": {
+      "message": "O excludere selectată nu mai este disponibilă. Deselecteaz-o sau așteaptă ca sursa să redevină disponibilă."
+    }
   }
 }

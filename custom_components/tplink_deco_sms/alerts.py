@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
 import logging
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 from datetime import datetime
 from time import monotonic, time
 
-from homeassistant.core import callback
+from homeassistant.core import CoreState, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
@@ -16,13 +20,30 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import alert_rules as rules
-from . import mesh, metrics
+from . import discovery, mesh, metrics, system_alerts
 from .const import DOMAIN
+from .discovery_catalog import Scan
 
 _LOGGER = logging.getLogger(__name__)
 # Never keep a message pending long enough to make a stale alert look current.
 MAX_AGE = 300
 GAP = 10.1
+
+
+def _preview(rule):
+    """Bind the confirmation dialog to the exact suggestion it displayed."""
+    fields = (
+        "id",
+        "name",
+        "value",
+        "unit",
+        "severity",
+        "message",
+        "hold_seconds",
+        "cooldown_minutes",
+    )
+    values = json.dumps([rule.get(key) for key in fields])
+    return hashlib.sha256(values.encode()).hexdigest()
 
 
 def store_for(hass, entry):
@@ -43,6 +64,8 @@ class Pending:
     submitted_at: float | None = None
     cancelled: bool = False
     new_clients: frozenset[str] = frozenset()
+    # Coalesced system events live only until delivery or cancellation.
+    events: set[str | tuple[str, str]] = field(default_factory=set)
 
     def public(self):
         return {
@@ -64,6 +87,18 @@ class AlertEngine:
         self.custom = {}
         self.enabled = {}
         self.timings = {}
+        self.preferences = {}
+        self._catalog = {}
+        self._diagnostic_key = secrets.token_hex(32)
+        # Core reports is_running during STARTING as well. Capture the full
+        # startup window, but never classify a live config entry reload as a boot.
+        starting = getattr(hass, "state", None) in (
+            CoreState.not_running,
+            CoreState.starting,
+        )
+        self._startup_end = time() if starting else 0
+        self._floor_enabled = set()
+        self._system_listeners = []
         self.history = []
         self.last = {}
         self.pending = {}
@@ -79,15 +114,20 @@ class AlertEngine:
         self._muting = set()
         self._warmup = None
         self._floor_warming = False
+        self._refresh = None
 
     async def start(self):
         state = await self.store.async_load() or {}
         self.custom = state.get("custom", {})
         self.timings = state.get("timings", {})
+        self.preferences = state.get("discovery", {})
+        self._catalog = state.get("catalog", {})
+        if key := state.get("diagnostic_key"):
+            self._diagnostic_key = key
         # b15 persisted enabled rule copies with hard-coded delays. Migrate
         # only built-in timing and keep the original trigger and user choices.
         for key, rule in state.get("enabled", {}).items():
-            if rule.get("custom"):
+            if rule.get("custom") or rule["source"] == "discovery":
                 self.enabled[key] = rule
                 continue
             defaults = {"hold_seconds": rules.default_hold(rule)}
@@ -107,6 +147,8 @@ class AlertEngine:
         self._automation = self.hass.bus.async_listen(
             "automation_triggered", self._capture
         )
+        if not state.get("diagnostic_key"):
+            self.store.async_delay_save(self.snapshot, 1)
 
     @callback
     def _capture(self, event):
@@ -123,6 +165,8 @@ class AlertEngine:
     def _start(self, _hass):
         if self._stopped:
             return
+        if self._startup_end:
+            self._startup_end = time()
         self._active = True
         self._finish_warmup()
         self._subscribe()
@@ -143,12 +187,22 @@ class AlertEngine:
         if self._unsub:
             self._unsub()
             self._unsub = None
+        self._clear_system_listeners()
         self.by_entity = {}
         self.recovery_sources = {}
+        self._floor_enabled = rules.floor_triggers(self.enabled.values())
         if not self._active:
             return
+        self._system_listeners = list(
+            system_alerts.subscribe(self.hass, self.enabled, self._system_event)
+        )
         for rule in self.enabled.values():
-            if rule["condition"] != "local" and not rule["id"].startswith("n_node_"):
+            if rules.covered(rule, self._floor_enabled):
+                self.cancel(rule["id"], "settings_changed")
+                continue
+            if rule["condition"] not in ("local", "system") and not rule[
+                "id"
+            ].startswith("n_node_"):
                 self.by_entity.setdefault(rules.watch(rule), []).append(rule)
                 if rules.floor_offline(rule):
                     self.recovery_sources.setdefault(rule["entity_id"], []).append(
@@ -160,10 +214,36 @@ class AlertEngine:
                 self.hass, tuple(tracked), self._changed
             )
 
+    def _clear_system_listeners(self):
+        for unsubscribe in self._system_listeners:
+            unsubscribe()
+        self._system_listeners.clear()
+
+    @callback
+    def _system_event(self, key, event_id, added):
+        rule = self.enabled.get(key)
+        if not rule or self._stopped or key in self._muting:
+            return
+        token = self.pending.get(key)
+        if added and self._allowed():
+            self._queue(rule)
+            if (token := self.pending.get(key)) is not None:
+                token.events.add(event_id)
+        elif not added and token is not None:
+            token.events.discard(event_id)
+            if not token.events:
+                self.cancel(key, "recovered")
+        else:
+            return
+        self._schedule_refresh()
+
     def snapshot(self):
         return {
+            "diagnostic_key": self._diagnostic_key,
             "custom": dict(self.custom),
             "timings": dict(self.timings),
+            "discovery": dict(self.preferences),
+            "catalog": self._catalog,
             "enabled": dict(self.enabled),
             "history": list(self.history),
             "last": dict(self.last),
@@ -209,20 +289,85 @@ class AlertEngine:
                     self.store.async_delay_save(self.snapshot, 1)
                 return
 
-    def _definitions(self):
+    def _scan(self):
+        return Scan(self.hass, self._catalog, time(), self._startup_end)
+
+    def _definitions(self, scan=None):
+        floor = rules.floor_rules(self.hass)
+        triggers = rules.floor_triggers(floor.values())
+        discovered = {}
+        for key, base in discovery.state_rules(self.hass).items():
+            candidate = {**base, **self.preferences.get(key, {})}
+            if (
+                key not in self.enabled
+                and key not in self.preferences
+                and key not in self.timings
+                and rules.covered(candidate, triggers)
+            ):
+                continue
+            discovered[key] = candidate
+        for key, base in system_alerts.system_rules().items():
+            discovered[key] = {**base, **self.preferences.get(key, {})}
+        # A representative may temporarily lose its class or unit during an
+        # outage. Keep an existing offline watch visible while identity matches.
+        for key, rule in self.enabled.items():
+            if (
+                key not in discovered
+                and rule.get("category") == "availability"
+                and rule.get("source") == "discovery"
+                and discovery.current(self.hass, rule)
+            ):
+                discovered[key] = {
+                    **rule,
+                    "hold_seconds": rules.OFFLINE_DELAY,
+                    "cooldown_minutes": 15,
+                }
+        # A renamed device must not silently change the approved outgoing text.
+        for key, rule in discovered.items():
+            if key in self.enabled:
+                rule["message"] = self.enabled[key]["message"]
+        protected = self.enabled.keys() | self.preferences.keys() | self.timings.keys()
+        discovered = (scan or self._scan()).select(discovered, protected)
         return {
-            **rules.floor_rules(self.hass),
+            **floor,
+            **discovered,
             **rules.network_rules(self.hass, self.entry),
             **rules.server_rules(self.hass),
             **rules.reminder_rules(self.hass),
             **self.custom,
         }
 
-    def sources(self):
+    def sources(self, scan=None):
         return {
             key: {**rule, **self.timings.get(key, {})}
-            for key, rule in self._definitions().items()
+            for key, rule in self._definitions(scan).items()
         }
+
+    def _enabled_status(self, rule):
+        """Return (active, source missing) using the same checks as the sensors."""
+        if rules.covered(rule, self._floor_enabled):
+            return False, False
+        if rule["condition"] == "system":
+            return rule["id"] in self.pending, False
+        if rule["condition"] == "local":
+            active = (
+                self.coord.monitor.active.get(rule["value"])
+                if self.coord.last_update_success
+                else None
+            )
+            return active is True, active is None
+        state = self.hass.states.get(rules.watch(rule))
+        active = rules.match(rule, state)
+        missing = (
+            rule["id"].startswith("n_node_")
+            or state is None
+            or rules.held_sample(state)
+            or (
+                rule["source"] == "discovery" and not discovery.current(self.hass, rule)
+            )
+            or (not active and state.state in ("unavailable", "unknown"))
+        )
+        return active, missing
 
     def counts(self):
         totals = {
@@ -235,22 +380,7 @@ class AlertEngine:
         for rule in self.enabled.values():
             level = rule["severity"]
             totals["enabled_" + level] += 1
-            if rule["condition"] == "local":
-                active = (
-                    self.coord.monitor.active.get(rule["value"])
-                    if self.coord.last_update_success
-                    else None
-                )
-                missing = active is None
-            else:
-                state = self.hass.states.get(rules.watch(rule))
-                active = rules.match(rule, state)
-                missing = (
-                    rule["id"].startswith("n_node_")
-                    or state is None
-                    or rules.held_sample(state)
-                    or (not active and state.state in ("unavailable", "unknown"))
-                )
+            active, missing = self._enabled_status(rule)
             if missing:
                 totals["missing_alerts"] += 1
             elif active:
@@ -258,39 +388,76 @@ class AlertEngine:
                 totals["active_" + level] += 1
         return totals
 
-    def listing(self):
+    def listing(self, *, remember=True):
+        """Diagnostics can observe discovery without creating a review baseline."""
         active = rules.active_floor(self.hass.states.get(rules.FLOOR))
-        available = self.sources()
+        scan = self._scan()
+        available = self.sources(scan)
+        if remember and not self._stopped:
+            snapshot = scan.snapshot()
+            if snapshot != self._catalog:
+                self._catalog = snapshot
+                self.store.async_delay_save(self.snapshot, 1)
         output = []
         for key, rule in {**self.enabled, **available}.items():
             local = rule["condition"] == "local"
+            system = rule["condition"] == "system"
+            shadowed = rules.covered(rule, self._floor_enabled)
             condition = (
                 self.coord.monitor.active.get(rule["value"])
                 if local and self.coord.last_update_success
                 else None
             )
-            state = None if local else self.hass.states.get(rules.watch(rule))
+            state = None if local or system else self.hass.states.get(rules.watch(rule))
             item = (
                 active.get(rule["value"], {}) if rule["source"] == "floorplan" else {}
             )
             row = {
                 **rule,
-                "active": condition is True
+                "diagnostic_ref": hmac.digest(
+                    self._diagnostic_key.encode(), key.encode(), "sha256"
+                )
+                .hex()[:16]
+                .upper(),
+                "active": key in self.pending
+                if system
+                else condition is True
                 if local
-                else (not key.startswith("n_node_") and rules.match(rule, state)),
+                else (
+                    key in available
+                    and not shadowed
+                    and not key.startswith("n_node_")
+                    and rules.match(rule, state)
+                ),
                 "waiting": local and condition is None,
                 "acknowledged": bool(item.get("acknowledged")),
                 "enabled": key in self.enabled,
                 "timing_overridden": key in self.timings,
                 "pending": self.pending[key].public() if key in self.pending else None,
-                "missing": key not in available or (not local and state is None),
+                "missing": key not in available
+                or (not (local or system) and state is None),
+                "overridden": key in self.preferences or key in self.timings,
+                "shadowed": shadowed,
             }
+            if key in self.enabled:
+                row["source_missing"] = self._enabled_status(self.enabled[key])[1]
+            if rule["source"] == "discovery":
+                row["preview"] = _preview(rule)
+                if key in available:
+                    row.update(scan.details.get(rule["entity_id"], {}))
             output.append(row)
+        # Keep the original sources in their previous order. An existing device
+        # can now have several suggestions alongside its Floor Plan rule.
         output.sort(
-            key=lambda r: (rules.LEVELS.index(r["severity"]), r["name"].casefold())
+            key=lambda r: (
+                r["source"] == "discovery",
+                rules.LEVELS.index(r["severity"]),
+                r["name"].casefold(),
+            )
         )
         return {
             "rules": output,
+            "discovery": scan.public(),
             "history": [dict(v) for v in self.history],
             "server_time": time(),
         }
@@ -321,10 +488,19 @@ class AlertEngine:
             if self.coord.closing or self._stopped:
                 raise ServiceValidationError("The gateway is unloading.")
             op = data["operation"]
+            if op in ("filters", "review"):
+                scan = self._scan()
+                self._definitions(scan)
+                updated = scan.edited(data)
+                await self.store.async_save({**self.snapshot(), "catalog": updated})
+                # This operation must never cancel an alert or reset its countdown.
+                self._catalog = updated
+                return self.listing()
             key = data.get("id")
             available = self.sources()
             saved = dict(self.custom)
             timings = dict(self.timings)
+            preferences = dict(self.preferences)
             enabled = dict(self.enabled)
             if op == "save":
                 if key is not None and key not in saved:
@@ -345,6 +521,21 @@ class AlertEngine:
                     )
                 key = rule["id"]
                 saved[key] = rule
+                enabled.pop(key, None)
+            elif (
+                op == "configure"
+                and key in available
+                and available[key]["source"] == "discovery"
+                and "enabled" not in data
+            ):
+                # Editing text, severity or a threshold needs a new opt-in.
+                if data.get("rule") == {}:
+                    preferences.pop(key, None)
+                    timings.pop(key, None)
+                else:
+                    preferences[key], timings[key] = rules.configure(
+                        available[key], data.get("rule")
+                    )
                 enabled.pop(key, None)
             elif op == "timing" and key in available and "enabled" not in data:
                 payload = data.get("rule")
@@ -371,11 +562,23 @@ class AlertEngine:
                 and key in (available.keys() | enabled.keys())
             ):
                 if data["enabled"]:
+                    if key in available and rules.covered(
+                        available[key], self._floor_enabled
+                    ):
+                        raise ServiceValidationError(
+                            "An enabled Floor Plan rule covers this alert."
+                        )
                     if key not in available or (
-                        available[key]["condition"] != "local"
+                        available[key]["condition"] not in ("local", "system")
                         and self.hass.states.get(rules.watch(available[key])) is None
                     ):
                         raise ServiceValidationError("This alert source is missing.")
+                    if "preview" in data and data["preview"] != _preview(
+                        available[key]
+                    ):
+                        raise ServiceValidationError(
+                            "Alert settings changed. Refresh and review the new preview."
+                        )
                     enabled[key] = available[key]
                 else:
                     enabled.pop(key, None)
@@ -383,16 +586,25 @@ class AlertEngine:
                 raise ServiceValidationError("Invalid alert operation.")
             self._muting.add(key)
             self.cancel(
-                key, "settings_changed" if op in ("save", "timing") else "disabled"
+                key,
+                "settings_changed"
+                if op in ("save", "timing", "configure")
+                else "disabled",
             )
             try:
                 # A failed save must not accidentally arm an alert.
                 snap = self.snapshot()
-                snap.update(custom=saved, enabled=enabled, timings=timings)
+                snap.update(
+                    custom=saved,
+                    enabled=enabled,
+                    timings=timings,
+                    discovery=preferences,
+                )
                 if op == "delete":
                     snap["last"].pop(key, None)
                 await self.store.async_save(snap)
                 self.custom, self.enabled, self.timings = saved, enabled, timings
+                self.preferences = preferences
                 if op == "delete":
                     self.last.pop(key, None)
                 self._subscribe()
@@ -439,15 +651,32 @@ class AlertEngine:
         return (
             self._active
             and not self._stopped
+            and getattr(self.hass, "is_stopping", False) is not True
             and not self.coord.closing
             and self.entry.data.get("send_enabled") is True
             and bool(self.entry.options.get("recipient"))
         )
 
     @callback
+    def _schedule_refresh(self):
+        # A device may update many entities together. Evaluate each event right
+        # away, but notify the coordinator's sensors only once per loop turn.
+        if (
+            self._refresh is None
+            and not self._stopped
+            and hasattr(self.coord, "async_update_listeners")
+        ):
+            self._refresh = self.hass.loop.call_soon(self._refresh_counts)
+
+    @callback
+    def _refresh_counts(self):
+        self._refresh = None
+        if not self._stopped:
+            self.coord.async_update_listeners()
+
+    @callback
     def _changed(self, event):
-        if hasattr(self.coord, "async_update_listeners"):
-            self.hass.loop.call_soon(self.coord.async_update_listeners)
+        self._schedule_refresh()
         old = event.data.get("old_state")
         new = event.data.get("new_state")
         eid = event.data["entity_id"]
@@ -477,6 +706,9 @@ class AlertEngine:
                     if new is None or new.attributes.get("restored")
                     else "disabled",
                 )
+                continue
+            if rule["source"] == "discovery" and not discovery.current(self.hass, rule):
+                self.cancel(key, "unavailable")
                 continue
             if rule["source"] == "reminder":
                 # Only a new action start while armed counts. Reject old timestamps,
@@ -529,6 +761,15 @@ class AlertEngine:
                     continue
             elif rules.match(rule, old):
                 continue
+            elif rule["source"] == "discovery":
+                # Reconnecting to an existing alarm is not a new activation.
+                if not self._recovered(old):
+                    continue
+                if rule.get("unit") and (
+                    old.attributes.get("unit_of_measurement") != rule["unit"]
+                    or rules._number(old.state) is None
+                ):
+                    continue
             self._queue(rule)
 
     def _local_condition(self, slug, pending):
@@ -637,6 +878,13 @@ class AlertEngine:
             return "settings_changed"
         if monotonic() > deadline:
             return "expired"
+        if rule["condition"] == "system":
+            return None if system_alerts.still_active(self.hass, token) else "recovered"
+        if rule["source"] == "discovery" and (
+            rules.covered(rule, self._floor_enabled)
+            or not discovery.current(self.hass, rule)
+        ):
+            return "unavailable"
         if rule["condition"] == "local":
             if not mesh.ready(
                 self.entry, self.coord.data, self.coord.last_update_success
@@ -722,6 +970,8 @@ class AlertEngine:
         finally:
             if self.pending.get(key) is token:
                 self.pending.pop(key)
+                if rule["condition"] == "system" and not self._stopped:
+                    self.coord.async_update_listeners()
 
     @callback
     def detach(self):
@@ -729,10 +979,14 @@ class AlertEngine:
             return
         self._active = False
         self._stopped = True
+        if self._refresh is not None:
+            self._refresh.cancel()
+            self._refresh = None
         if self._warmup:
             self._warmup.cancel()
             self._warmup = None
         self.cancel_all()
+        self._clear_system_listeners()
         for remove in (self._starting, self._unsub, self._automation):
             if remove:
                 remove()

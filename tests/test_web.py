@@ -160,6 +160,27 @@ class LocalTransportTests(unittest.TestCase):
             )
         self.assertEqual(self.transport.cookie, "sysauth=aa")
 
+    def test_expired_response_during_decode_cannot_replace_cookie(self):
+        self.transport.cookie = "sysauth=aa"
+        with patch.object(web, "monotonic", return_value=1000) as clock:
+            self.transport.begin("traffic")
+
+            def decode(raw):
+                clock.return_value += 25
+                return {"result": {}}
+
+            with (
+                patch.object(web.json, "loads", side_effect=decode),
+                self.assertRaises(TimeoutError),
+            ):
+                self.transport.post_form(
+                    endpoints.admin_url(HOST, "mock", "admin/client", "client_list"),
+                    "abc",
+                )
+        self.assertEqual(self.transport.stage, "decode")
+        self.assertEqual(self.transport.cookie, "sysauth=aa")
+        self.conn.close.assert_called_once()
+
     def test_real_sdk_uses_pinned_adapter_before_login(self):
         self.conn.sock.getpeercert.return_value = b"changed"
         reader = web.Reader()

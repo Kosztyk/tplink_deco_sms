@@ -44,9 +44,12 @@ _SCHEMAS = {
     "set_alert": vol.Schema(
         {
             vol.Required("entry_id"): str,
-            vol.Required("operation"): vol.In(("toggle", "save", "delete", "timing")),
+            vol.Required("operation"): vol.In(
+                ("toggle", "save", "delete", "timing", "configure", "filters", "review")
+            ),
             vol.Optional("id"): str,
             vol.Optional("enabled"): bool,
+            vol.Optional("preview"): str,
             vol.Optional("rule"): dict,
         }
     ),

@@ -117,7 +117,7 @@ client_controls:
           integration: tplink_deco_sms
 list_alerts:
   name: List SMS alerts
-  description: Show Floorplan, network and custom rules and recent submission metadata for this administrator.
+  description: List rules, diagnostic references, discovery settings, exclusion choices, new devices and recent submission metadata. The response includes private alert text.
   fields:
     entry_id:
       name: Gateway
@@ -126,8 +126,8 @@ list_alerts:
         config_entry:
           integration: tplink_deco_sms
 set_alert:
-  name: Manage one SMS alert
-  description: Use timing to change a delay and cooldown without changing the enabled state. Saving custom content leaves the alert disabled.
+  name: Manage SMS alerts and discovery
+  description: Use timing to adjust delay and cooldown. Configure edits a discovered alert and disarms it until confirmed. Filters and review change only the discovery view.
   fields:
     entry_id: *entry_id
     operation:
@@ -135,7 +135,7 @@ set_alert:
       required: true
       selector:
         select:
-          options: [save, toggle, delete, timing]
+          options: [save, toggle, delete, timing, configure, filters, review]
     id:
       name: Alert identifier
       selector:
@@ -144,9 +144,14 @@ set_alert:
       name: Enable the selected alert
       selector:
         boolean: {}
+    preview:
+      name: Reviewed alert version
+      description: Pass the complete discovery.revision from list_alerts for filters or review. After a conflict, review a fresh response. For enabling a discovered rule, pass the rule preview.
+      selector:
+        text: {}
     rule:
-      name: Custom rule or timing settings
-      description: For timing, supply hold_seconds (0–86400) and cooldown_minutes (1–1440). Use an empty object to reset a built-in rule.
+      name: Alert settings
+      description: For filters, supply the full discovery.settings object. For timing, supply hold_seconds (0–86400) and cooldown_minutes (1–1440). For configure, add severity, message and, for numeric rules, value as a string. An empty object restores defaults. Omit for review.
       selector:
         object: {}
 mailbox_action:

@@ -16,7 +16,31 @@ from . import api
 from .const import DOMAIN
 
 _PATH = "tplink-deco-sms"
-_SCRIPT = "/tplink_deco_sms_static/panel-0.1.0.js"
+_SCRIPT = "/tplink_deco_sms_static/panel-0.1.4.js"
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/node_addresses",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def node_addresses(hass, connection, msg):
+    """Reveal only fresh MACs of Deco units to an authenticated administrator."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+        or entry.runtime_data.closing
+    ):
+        connection.send_error(msg["id"], "not_found", "Deco gateway unavailable.")
+        return
+    connection.send_result(
+        msg["id"], {"addresses": entry.runtime_data.node_addresses()}
+    )
 
 
 @websocket_api.websocket_command(
@@ -63,6 +87,7 @@ async def async_register(hass, _component):
         if not registry.get("recipient_command"):
             websocket_api.async_register_command(hass, set_recipient)
             websocket_api.async_register_command(hass, watch)
+            websocket_api.async_register_command(hass, node_addresses)
             registry["recipient_command"] = True
         if not registry.get("static"):
             await hass.http.async_register_static_paths(
@@ -79,7 +104,7 @@ async def async_register(hass, _component):
             await panel_custom.async_register_panel(
                 hass,
                 _PATH,
-                "tplink-deco-sms-panel-v010",
+                "tplink-deco-sms-panel-v014",
                 sidebar_title="Deco SMS",
                 sidebar_icon="mdi:message-text-outline",
                 module_url=_SCRIPT,

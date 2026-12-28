@@ -75,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     hass.async_create_task(coordinator.async_request_refresh())
             if paused_changed:
                 coordinator._satellite_targets.clear()
+                coordinator.clear_node_addresses()
                 coordinator.cancel_client_retry()
                 coordinator.monitor.pause()
                 coordinator.alerts.observe()
@@ -135,6 +136,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Release every platform and its coordinator listener."""
     entry.runtime_data.closing = True
+    entry.runtime_data.clear_node_addresses()
     entry.runtime_data.cancel_client_retry()
     entry.runtime_data.setup_inbox_timer()
     entry.runtime_data.alerts.cancel_all()
