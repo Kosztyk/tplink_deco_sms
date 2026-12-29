@@ -1,6 +1,6 @@
 /* TP-Link Deco SMS. Private data lives only in this connected panel. */
 (() => {
-  const TAG = "tplink-deco-sms-panel-v014";
+  const TAG = "tplink-deco-sms-panel-v015";
   if (customElements.get(TAG)) return;
   const settingsPath = "/config/integrations/integration/tplink_deco_sms";
   const blueprints = {
@@ -2014,6 +2014,9 @@
       .alerts-ui .alert-row .source-label{font-size:12px}
       .alerts-ui .alert-row .condition-now + .condition-now{margin-inline-start:6px}
       .alerts-ui .rule-explain{font-size:13px;line-height:1.45}
+      .alerts-ui .draft-notice{margin:12px 0;padding:14px;border:1px solid var(--line);border-inline-start:4px solid var(--bad);border-radius:12px;background:var(--wash);overflow-wrap:anywhere}
+      .alerts-ui .draft-notice p{margin:6px 0 10px;font-size:14px;line-height:1.45}
+      .alerts-ui .draft-notice button{margin:0;font-size:14px}
       .alerts-ui .discovery-info{padding:12px 14px;border-radius:12px;background:var(--wash);display:grid;gap:9px}
       .alerts-ui .discovery-info b{font-size:15px}
       .alerts-ui .discovery-info .actions{gap:7px;justify-content:start}
@@ -2416,6 +2419,7 @@
       };
     }
     editTiming(ui, rule) {
+      if (rule.review_required) return;
       const tr = this.tr.bind(this);
       const modal = el("dialog", "rule-dialog timing-dialog");
       const title = tr("SMS timing", "Temporizare SMS");
@@ -2484,8 +2488,8 @@
         return input;
       };
       body.append(el("h2", "", title), el("p", "", tr(
-        "Hide suggestions for this gateway. Enabled or edited rules and Floor Plan alerts stay unchanged.",
-        "Ascunde sugestiile pentru acest router. Regulile activate sau editate și alertele din Planul locuinței rămân neschimbate.",
+        "Hide suggestions for this gateway. Enabled, edited and custom alerts stay unchanged.",
+        "Ascunde sugestiile pentru acest router. Alertele activate, editate sau personalizate rămân neschimbate.",
       )));
       const {settings} = catalog;
       const media = check(body, tr("Filter media players", "Filtrează playerele media"), settings.filter_media, tr(
@@ -2812,28 +2816,20 @@
             rule.overridden && tr("Edited", "Modificată")].filter(Boolean).join(" · ")));
       }
       label.append(summary, el("small", "", this.alertCondition(rule)));
-      if (rule.source === "floorplan" && !rule.description?.startsWith("Floorplan"))
-        label.append(el("small", "source-label", "Floorplan Alert Manager"));
+      if (rule.review_required)
+        label.append(el("small", "source-missing", tr(
+          "Draft · Edit to set the condition or delete this alert.",
+          "Ciornă · Editează alerta pentru a seta condiția sau pentru a o șterge.",
+        )));
       if (rule.waiting && !rule.missing)
         label.append(el("small","source-label",tr("Waiting for a confirmed reading","Se așteaptă o citire confirmată")));
       if (rule.missing === true)
         label.append(el("small", "source-missing", tr("Source missing", "Sursă lipsă")));
-      if (rule.shadowed)
-        label.append(el("small", "source-label", tr(
-          "Covered by an enabled Floor Plan rule",
-          "Acoperită de o regulă activată din Planul locuinței",
-        )));
       if (rule.active === true)
-        label.append(
-          el(
-            "span",
-            "condition-now",
-            rule.acknowledged === true ? tr("Acknowledged", "Confirmată") : tr("Active", "În curs"),
-          ),
-        );
+        label.append(el("span", "condition-now", tr("Active", "În curs")));
       const controls = el("div", "rule-controls");
       row.append(label, controls);
-      if (discovered || (rule.custom && rule.source !== "floorplan")) {
+      if (discovered || rule.custom) {
         const edit = this.act(tr("Edit", "Editează"), () => this.editAlert(ui, rule), "rule-edit");
         edit.setAttribute("aria-label", tr("Edit ", "Editează ") + title);
         edit.dataset.key = rule.id;
@@ -2848,11 +2844,11 @@
       toggle.title = rule.enabled
         ? tr("Disable alert", "Dezactivează alerta")
         : tr("Enable alert", "Activează alerta");
-      if ((rule.missing || rule.shadowed) && !rule.enabled) {
+      if (rule.review_required || (rule.missing && !rule.enabled)) {
         toggle.disabled = true;
-        toggle.title = rule.missing
-          ? tr("Source missing", "Sursă lipsă")
-          : tr("Covered by an enabled Floor Plan rule", "Acoperită de o regulă activată din Planul locuinței");
+        toggle.title = rule.review_required
+          ? tr("Edit and save this draft first", "Editează și salvează mai întâi ciorna")
+          : tr("Source missing", "Sursă lipsă");
       }
       controls.append(toggle);
       const timing = this.act(this.timingLabel(rule), () => this.editTiming(ui, rule), "rule-time", "timer-outline");
@@ -2860,7 +2856,8 @@
       timing.dataset.key = rule.id;
       timing.setAttribute("aria-label", tr("Timing for ", "Temporizare pentru ") + title + " · " + this.timingLabel(rule));
       timing.title = tr("Edit delay and cooldown", "Modifică întârzierea și pauza");
-      timing.disabled = rule.missing === true && !rule.custom;
+      timing.disabled = rule.review_required === true || (rule.missing === true && !rule.custom);
+      if (rule.review_required) timing.title = toggle.title;
       row.append(timing);
       return row;
     }
@@ -2936,6 +2933,7 @@
       const categories = this.discoveryCategories();
       const sourceKeys = new Set(rules.map((r) => r.custom ? "manual" : r.source));
       const categoryKeys = new Set(discovered.map((r) => r.category));
+      const drafts = rules.filter(r => r.review_required).length;
       for (const [key, caption] of [
         ["all", tr("All rules", "Toate regulile")],
         ["on", tr("Enabled", "Activate")],
@@ -2943,8 +2941,8 @@
         ["active", tr("Active now", "În curs")],
         ["missing", tr("Source missing", "Sursă lipsă")],
       ]) mode.add(new Option(caption, key));
+      if (drafts) mode.add(new Option(tr("Drafts to review", "Ciorne de verificat"), "drafts"));
       for (const [key, caption] of [
-        ["floorplan", tr("Floor plan", "Plan locuință")],
         ["network", tr("Deco network", "Rețea Deco")],
         ["server", "TrueNAS"],
         ["reminder", tr("Reminders", "Mementouri")],
@@ -2983,6 +2981,7 @@
           (r) =>
             (mode.value === "all" ||
               (mode.value === "manual" && r.custom) ||
+              (mode.value === "drafts" && r.review_required) ||
               (mode.value === "active" && r.active) ||
               (mode.value === "missing" && r.missing) ||
               mode.value === r.source ||
@@ -3112,15 +3111,28 @@
       };
       search.oninput = mode.onchange = render;
       filter.append(search, mode);
-      tile.append(title, summary);
-      if (discovered.length || catalog) {
-        tile.append(this.discoverySummary(ui, discovered, key => {
-          search.value = "";
-          mode.value = key;
-          render();
-          mode.focus();
-        }));
+      const select = key => {
+        search.value = "";
+        mode.value = key;
+        render();
+        mode.focus();
+      };
+      tile.append(title);
+      if (drafts) {
+        const notice = el("div", "draft-notice");
+        notice.setAttribute("role", "note");
+        notice.append(
+          el("b", "", tr("Paused Floor Plan SMS alerts", "Alerte SMS suspendate din Planul locuinței") + " · " + drafts),
+          el("p", "", tr(
+            "Floor Plan triggers are no longer supported. These alerts were saved as custom drafts and cannot send SMS. Check each entity, set its state or threshold, save the alert, then enable it. Delete a draft if you already use an equivalent alert.",
+            "Condițiile din Planul locuinței nu mai sunt acceptate. Aceste alerte au fost salvate ca ciorne personalizate și nu pot trimite SMS-uri. Verifică fiecare entitate, setează starea sau pragul, salvează alerta și apoi activeaz-o. Șterge ciorna dacă ai deja o alertă echivalentă.",
+          )),
+          this.act(tr("Review drafts", "Verifică ciornele"), () => select("drafts"), "primary"),
+        );
+        tile.append(notice);
       }
+      tile.append(summary);
+      if (discovered.length || catalog) tile.append(this.discoverySummary(ui, discovered, select));
       tile.append(filter, review, ops, list);
       render();
       return tile;
@@ -3185,7 +3197,7 @@
         ],
         rule?.condition || "equals",
       );
-      const value = text(tr("State or threshold", "Stare sau prag"), rule?.value ?? "", 100, true);
+      const value = text(tr("State or threshold", "Stare sau prag"), rule?.review_required ? "" : rule?.value ?? "", 100, true);
       const examples = el("small", "entity-note");
       value.parentElement.append(examples);
       const refresh = () => {
@@ -3239,6 +3251,12 @@
       const discovered = rule?.source === "discovery";
       const numeric = rule?.condition === "above" || rule?.condition === "below";
       let name, entity, comparison, value;
+      if (rule?.review_required) {
+        grid.append(el("div", "wide", tr(
+          "Check the entity and enter a new condition. This draft cannot send SMS until you save and enable it.",
+          "Verifică entitatea și introdu o condiție nouă. Ciorna nu poate trimite SMS-uri până când nu o salvezi și o activezi.",
+        )));
+      }
       if (discovered) {
         const source = el("div", "wide");
         source.append(
@@ -3324,6 +3342,8 @@
           field.focus();
         };
         if (!discovered && !name.value.trim()) return invalid(name, tr("Enter a name.", "Introdu un nume."));
+        if (!discovered && name.value.trim().length > 70)
+          return invalid(name, tr("Shorten the name to 70 characters.", "Scurtează numele la 70 de caractere."));
         if (!discovered && (!entity.value || !this.hass.states[entity.value]))
           return invalid(entity, tr("Choose an existing entity.", "Alege o entitate existentă."));
         let target = value?.value.trim();
@@ -3584,6 +3604,7 @@
       return (this.ro ? rule.name_ro : null) || rule.name || rule.entity_id;
     }
     alertCondition(rule) {
+      if (rule.review_required) return rule.entity_id;
       if (rule.source === "discovery") {
         if (rule.condition === "system")
           return rule.value === "notifications"
@@ -3601,6 +3622,7 @@
       return source + " " + condition + " " + rule.value;
     }
     toggleAlert(ui, rule) {
+      if (rule.review_required) return;
       const tr = this.tr.bind(this);
       const change = () =>
         this.alertChange(ui, {
@@ -3608,7 +3630,7 @@
           ...(!rule.enabled && rule.preview ? { preview: rule.preview } : {}),
         });
       if (rule.enabled) return change();
-      if (rule.missing || rule.shadowed) return;
+      if (rule.missing) return;
       const title = tr("Enable alert", "Activează alerta");
       const note = tr(
         "Future matches can send a billable SMS to your default recipient.",
@@ -3694,7 +3716,7 @@
           ui.mode = saved ? "discovery:" + saved.category : "all";
           ui.search = saved?.entity_id || "";
           ui.focusSaved = Boolean(ui.search);
-          canEnable = saved && !saved.shadowed && !saved.missing;
+          canEnable = saved && !saved.review_required && !saved.missing;
         }
         ui.reviewError = null;
         if (params.operation === "review") ui.mode = "discovery";

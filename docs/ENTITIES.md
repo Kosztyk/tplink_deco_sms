@@ -1,6 +1,6 @@
 # Home Assistant entity reference
 
-[TP-Link Deco SMS](../README.md) · v0.1.4 · [Setup and troubleshooting](../custom_components/tplink_deco_sms/README.md)
+[TP-Link Deco SMS](../README.md) · v0.1.5 · [Setup and troubleshooting](../custom_components/tplink_deco_sms/README.md)
 
 The unit cards and discovery summary are panel features and create no additional entities. [Alert diagnostics](../custom_components/tplink_deco_sms/README.md#verify-alerts-with-diagnostics) include per-rule timing and discovery counts without adding a Recorder entry for each suggestion.
 
@@ -411,7 +411,7 @@ Open Inbox or Sent for a validated folder count. A send result indicates the mod
 
 These counters summarize rules for the selected gateway. A missing source needs review in **Alerts**. Active conditions do not measure messages sent.
 
-[Discovered alerts](../custom_components/tplink_deco_sms/README.md#automatic-alert-discovery) appear as switches in the panel. They do not create an entity for every suggestion. Only enabled rules contribute to these counters. An enabled suggestion covered by a matching Floor Plan rule stays enabled but contributes no additional active condition. System alerts count as active while a message is pending.
+[Discovered alerts](../custom_components/tplink_deco_sms/README.md#automatic-alert-discovery) appear as switches in the panel. They do not create an entity for every suggestion. Only enabled rules contribute to these counters. Disabled [custom drafts](../custom_components/tplink_deco_sms/README.md#review-previous-floor-plan-alerts) are counted separately under `data.alerts.summary.review_required` in diagnostics. System alerts count as active while a message is pending.
 
 ### Sensors
 

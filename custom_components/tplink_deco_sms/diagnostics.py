@@ -9,7 +9,7 @@ from . import mesh, metrics, router
 from .alert_rules import LEVELS
 from .const import DEFAULT_PORT
 
-_SOURCES = ("floorplan", "custom", "discovery", "network", "reminder", "server")
+_SOURCES = ("custom", "discovery", "network", "reminder", "server")
 
 
 def _rule_report(row, effective):
@@ -33,14 +33,14 @@ def _rule_report(row, effective):
     }
     if "source_missing" in row:
         details["source_missing"] = row["source_missing"] is True
-    # A changed manager definition can retain the same identifier. Delivery uses
+    # A changed alert definition can retain the same identifier. Delivery uses
     # the approved settings until the rule is updated or enabled again.
     if any(
         row[key] != effective[key]
         for key in ("severity", "hold_seconds", "cooldown_minutes")
     ):
         details["definition_changed"] = True
-    for flag in ("waiting", "shadowed", "acknowledged", "timing_overridden"):
+    for flag in ("waiting", "review_required", "timing_overridden"):
         if row.get(flag) is True:
             details[flag] = True
     return details
@@ -63,22 +63,14 @@ def _alert_report(engine):
     details = [
         _rule_report(row, engine.enabled.get(row["id"], row))
         for row in rows
-        if row["enabled"]
-        or row["overridden"]
-        or row["source"] in ("floorplan", "custom")
+        if row["enabled"] or row["overridden"] or row["source"] == "custom"
     ]
-    floor = [row for row in details if row["source"] == "floorplan"]
     # Do not expose the original sort order, which depends on private labels.
     details.sort(key=lambda row: row["diagnostic_ref"] or "")
     return {
         "summary": {
             "total_rules": len(rows),
-            "floorplan_rules": len(floor),
-            "enabled_floorplan": sum(row["enabled"] for row in floor),
-            "floorplan_by_severity": {
-                level: sum(row["severity"] == level for row in floor)
-                for level in LEVELS
-            },
+            "review_required": sum(bool(row.get("review_required")) for row in details),
             "enabled_alerts": counts["enabled_alerts"],
             "active_alerts": counts["active_alerts"],
             "pending_alerts": sum(row["pending"] for row in details),

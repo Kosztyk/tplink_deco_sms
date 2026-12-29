@@ -1,5 +1,11 @@
 {
   "title": "TP-Link Deco SMS",
+  "issues": {
+    "alert_review": {
+      "title": "Review your disabled SMS alerts",
+      "description": "The Floor Plan source has been removed. {count} previously enabled SMS alerts are now disabled drafts. They cannot send messages. In Deco SMS, open Alerts and review each draft. Choose an entity and enter the state or threshold, save, then enable the alert. Delete a draft if you use a replacement. Saving alone does not enable SMS."
+    }
+  },
   "config": {
     "step": {
       "user": {

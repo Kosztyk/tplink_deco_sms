@@ -1,4 +1,4 @@
-"""Synthetic alert sources, conditions, occurrence IDs and acknowledgements.
+"""Synthetic alert sources, conditions and safe upgrade drafts.
 
 Run PYTHONPATH=$PWD python3 -Bu tests/test_alert_rules.py
 """
@@ -7,19 +7,19 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.tplink_deco_sms import alert_rules as rules
-from custom_components.tplink_deco_sms import alerts, api
+from custom_components.tplink_deco_sms import alerts
 
 
 def _state(value, entity_id="sensor.test", **attributes):
     return SimpleNamespace(entity_id=entity_id, state=value, attributes=attributes)
 
 
-def _hass(*states, definitions=()):
+def _hass(*states):
     entities = {item.entity_id: item for item in states}
     return SimpleNamespace(
         states=SimpleNamespace(
@@ -28,7 +28,6 @@ def _hass(*states, definitions=()):
                 x for x in states if x.entity_id.startswith(domain + ".")
             ],
         ),
-        data={"floorplan_alert_manager": SimpleNamespace(rules=definitions)},
         loop=Mock(),
     )
 
@@ -127,132 +126,48 @@ class CustomRuleTest(unittest.TestCase):
         self.assertEqual(self.rule(message="{{ 4 + 2 }}")["message"], "{{ 4 + 2 }}")
 
 
-class FloorplanTest(unittest.TestCase):
-    def test_definition_keys_deduplicate_and_keep_distinct_reports(self):
-        sample = {
-            "entity": "sensor.report",
-            "kind": "above",
-            "attribute": "hot",
-            "threshold": 0,
-            "severity": "critical",
-            "label": "  High\n reading ",
-        }
-        definitions = [
-            sample,
-            sample,
-            {**sample, "attribute": "cold"},
-            {"entity": "sensor.host", "kind": "state", "values": ["bad", "lost"]},
-            {"entity": "sensor.host", "kind": "unavailable", "severity": "unavailable"},
-            {"entity": "sensor.battery", "severity": "other", "label": "📨" * 99},
-            {},
-            None,
-        ]
-        source = _hass(definitions=definitions)
-        found = rules.floor_rules(source)
-        self.assertEqual(
-            set(found), set(rules.floor_rules(_hass(definitions=definitions[::-1])))
-        )
-        keyed = {x["value"]: x for x in found.values()}
-        self.assertEqual(
-            set(keyed),
-            {
-                "sensor.report|above:hot:0",
-                "sensor.report|above:cold:0",
-                "sensor.host|state:bad,lost",
-                "sensor.host|unavailable",
-                "sensor.battery|on",
-            },
-        )
-        self.assertEqual(keyed["sensor.report|above:hot:0"]["name"], "High reading")
-        self.assertEqual(keyed["sensor.report|above:hot:0"]["cooldown_minutes"], 5)
-        self.assertEqual(keyed["sensor.host|unavailable"]["hold_seconds"], 15)
-        self.assertEqual(keyed["sensor.battery|on"]["severity"], "info")
-        for item in found.values():
-            self.assertEqual(rules.watch(item), rules.FLOOR)
-            api.validate_sms("000", item["message"])
-        self.assertEqual(rules.floor_rules(SimpleNamespace(data={})), {})
+class RetiredSourceTest(unittest.TestCase):
+    def test_older_selections_without_timing_fields(self):
+        stored = {k: BASE[k] for k in ("entity_id", "name", "message", "severity")}
+        stored["severity"] = "unavailable"
+        draft = rules.review_draft(stored, {})
+        self.assertEqual((draft["hold_seconds"], draft["cooldown_minutes"]), (15, 15))
+        stored["severity"] = "critical"
+        draft = rules.review_draft(stored, {"hold_seconds": 7})
+        self.assertEqual((draft["hold_seconds"], draft["cooldown_minutes"]), (7, 5))
 
-    def test_manager_occurrences_and_legacy_ids(self):
-        rule = {"source": "floorplan", "value": "sensor.report|on"}
-        for occurrence in ("recent-1", "recent-2"):
-            row = {"rule_id": rule["value"], "id": occurrence, "acknowledged": True}
-            active = _state("1", alerts=[row])
-            self.assertEqual(rules.active_floor(active)[rule["value"]], row)
-            self.assertTrue(rules.match(rule, active))
-        legacy = _state("1", alerts=({"id": rule["value"]},))
-        self.assertTrue(rules.match(rule, legacy))
-        for item in (
-            None,
-            _state("unavailable", alerts=legacy.attributes["alerts"]),
-            _state("unknown"),
-            _state("0", alerts=None),
-            _state(
-                "0",
-                alerts=[None, {}, {"rule_id": [], "id": []}, {"rule_id": {}, "id": 12}],
-            ),
-        ):
-            self.assertEqual(rules.active_floor(item), {})
+    def test_only_local_settings_survive_and_no_trigger_is_inferred(self):
+        for old_value in ("unavailable", "on", "private|hidden", None):
+            former = {
+                **BASE,
+                "id": "opaque",
+                "source": "floorplan",
+                "condition": "floorplan",
+                "value": old_value,
+                "description": "private",
+            }
+            draft = rules.review_draft(former, {"hold_seconds": 19})
+            self.assertEqual(draft["hold_seconds"], 19)
+            self.assertEqual(draft["cooldown_minutes"], 60)
+            self.assertTrue(draft["review_required"])
+            self.assertEqual(draft["source"], "custom")
+            self.assertEqual(draft["value"], "")
+            self.assertNotIn("private", str(draft))
+            for state in ("", "on", "unavailable", "10.5"):
+                self.assertFalse(rules.match(draft, _state(state)))
+            with self.assertRaises(ServiceValidationError):
+                rules.custom(_hass(_state("on")), {k: draft[k] for k in rules.FIELDS})
 
-    def test_unchanged_startup_report_does_not_consume_first_activation(self):
-        source = _hass()
-        manager = source.data["floorplan_alert_manager"]
-        manager._ready = False
-        entry = SimpleNamespace(runtime_data=SimpleNamespace(closing=False))
-        with patch.object(alerts, "store_for", return_value=Mock()):
-            engine = alerts.AlertEngine(source, entry, Mock())
-        engine._start(source)
-        self.assertTrue(engine._floor_warming)
-        manager._ready = True
-        source.loop.call_later.call_args.args[1]()
-        self.assertFalse(engine._floor_warming)
-        self.assertIsNone(engine._warmup)
-        engine.detach()
+    def test_no_manager_access_or_manager_identifier_algorithm(self):
+        from pathlib import Path
 
-    def test_ack_cancels_pending_and_only_a_new_occurrence_rearms(self):
-        source = _hass(
-            definitions=[{"entity": "binary_sensor.leak", "severity": "critical"}]
-        )
-        rule = next(iter(rules.floor_rules(source).values()))
-        entry = SimpleNamespace(
-            runtime_data=SimpleNamespace(closing=False),
-            data={"send_enabled": True},
-            options={"recipient": "+12025550144"},
-        )
-        with patch.object(alerts, "store_for", return_value=Mock()):
-            engine = alerts.AlertEngine(source, entry, Mock())
-        engine.enabled = {rule["id"]: rule}
-        engine.by_entity = {rules.FLOOR: [rule]}
-        engine._active = True
-        engine._floor_warming = False
-
-        def occurrence(uid, ack=False):
-            return _state(
-                "1",
-                rules.FLOOR,
-                alerts=[{"rule_id": rule["value"], "id": uid, "acknowledged": ack}],
-            )
-
-        def change(old, new):
-            engine._changed(
-                SimpleNamespace(
-                    data={"entity_id": rules.FLOOR, "old_state": old, "new_state": new}
-                )
-            )
-
-        first = occurrence("recent-1")
-        ack = occurrence("recent-1", True)
-        change(_state("0"), first)
-        self.assertIn(rule["id"], engine.pending)
-        change(first, ack)
-        self.assertNotIn(rule["id"], engine.pending)
-        source.loop.call_later.return_value.cancel.assert_called_once()
-        change(ack, first)
-        change(first, occurrence("recent-1"))
-        self.assertEqual(source.loop.call_later.call_count, 1)
-        change(first, occurrence("recent-2"))
-        self.assertEqual(source.loop.call_later.call_count, 2)
-        engine.submit.assert_not_called()
-        engine.cancel_all()
+        for module in (rules, alerts):
+            source = Path(module.__file__).read_text()
+            self.assertNotIn("floorplan_alert_manager", source)
+            self.assertNotIn("hass.data", source)
+            self.assertNotIn("_ready", source.replace("sim_ready", ""))
+        for name in ("_key", "_ident", "floor_rules", "active_floor", "floor_triggers"):
+            self.assertFalse(hasattr(rules, name))
 
 
 class TrueNASTest(unittest.TestCase):

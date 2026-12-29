@@ -1,5 +1,9 @@
 # Source and interoperability review
 
+## Changes in 0.1.5
+
+Removed the integration with Floorplan Alert Manager. Migration reads only snapshots from the Deco SMS store, discards foreign identifiers and trigger values, and uses the public Home Assistant issue registry for the review warning. No new dependencies, third-party assets or credentials were added.
+
 ## Changes in 0.1.4
 
 This update changes the existing local web traffic reader, diagnostics and panel. The regression fixtures use synthetic client data and simulated socket delays. No new dependencies, endpoints, credentials, certificates or assets are included.

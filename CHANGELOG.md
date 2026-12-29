@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.5 · Review previous Floor Plan alerts before relying on SMS
+
+> [!WARNING]
+> **Breaking change for Floor Plan SMS users.** Arrange another notification method for important alerts before upgrading. Previously enabled Floor Plan alerts will stop sending SMS until you review and enable replacements.
+
+- Remove the Floor Plan alert source. The integration no longer reads another integration’s private data, recreates rule identifiers or depends on its readiness or acknowledgement behavior.
+- Keep previously enabled selections as disabled custom drafts. Preserve their entity, name, message, severity, timing and cooldown history. Leave the condition blank. Previously disabled manager definitions are no longer listed.
+- Open **Deco SMS → Open overview → Alerts → Review drafts**. Edit each draft, enter the direct entity condition, save and explicitly enable the rule. Alternatively, use an equivalent discovered alert and delete the draft. [Upgrade instructions](https://github.com/Kosztyk/tplink_deco_sms/blob/v0.1.5/custom_components/tplink_deco_sms/README.md#review-previous-floor-plan-alerts)
+- Show a warning in Home Assistant Repairs and the alert panel, with English and Romanian guidance. Add a private draft count to diagnostics.
+- Independent custom, network and discovery rules continue to work. Review overlapping rules to avoid duplicate SMS.
+
 ## 0.1.4 · Slow web client traffic responses
 
 - Allow 22 seconds per response read within a 25-second request budget for the optional web client list. The previous limits were 15 and 18 seconds. Connecting and sending still allow up to 15 seconds each.

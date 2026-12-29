@@ -405,24 +405,28 @@ async def verify_router_guards(hass, entry, action, owner, user):
     print("Mocked router opt-in, confirmation, administrator and one-use checks OK")
 
 
-async def verify_offline_timing(hass, entry, action, calls, user, publish):
+async def verify_offline_timing(hass, entry, action, calls, user):
     """Run a simulated Robot incident through the real HA services and timers."""
-    from datetime import UTC, datetime
-
     gateway = {"entry_id": entry.entry_id}
     vacuum = "vacuum.robot_fixture"
-    definition = {
-        "entity": vacuum,
-        "kind": "unavailable",
-        "severity": "unavailable",
-        "label": "Robot offline",
-    }
-    hass.data["floorplan_alert_manager"].rules.append(definition)
     hass.states.async_set(vacuum, "docked")
-    await publish([])
+    definition = {
+        "entity_id": vacuum,
+        "condition": "equals",
+        "value": "unavailable",
+        "severity": "unavailable",
+        "name": "Robot offline",
+        "message": "Robot offline",
+        "cooldown_minutes": 15,
+    }
+    await action(
+        DOMAIN, "set_alert", {**gateway, "operation": "save", "rule": definition}
+    )
 
     def offline(listing):
-        return next(r for r in listing["rules"] if r["entity_id"] == vacuum)
+        return next(
+            r for r in listing["rules"] if r["entity_id"] == vacuum and r["custom"]
+        )
 
     async def listing():
         return await action(DOMAIN, "list_alerts", gateway)
@@ -435,20 +439,11 @@ async def verify_offline_timing(hass, entry, action, calls, user, publish):
 
     async def disconnect():
         hass.states.async_set(vacuum, "unavailable")
-        await publish(
-            [
-                {
-                    **definition,
-                    "id": vacuum + "|unavailable",
-                    "first_seen": datetime.now(UTC).isoformat(),
-                    "acknowledged": False,
-                }
-            ]
-        )
+        await hass.async_block_till_done()
 
     async def recover():
         hass.states.async_set(vacuum, "docked")
-        await publish([])
+        await hass.async_block_till_done()
 
     initial = offline(await listing())
     assert not initial["enabled"] and not initial["timing_overridden"]
@@ -483,17 +478,16 @@ async def verify_offline_timing(hass, entry, action, calls, user, publish):
     cleared = await listing()
     assert offline(cleared)["pending"] is None
     cancelled = cleared["history"][0]
-    assert cancelled["name"] == definition["label"]
+    assert cancelled["name"] == definition["name"]
     assert (cancelled["status"], cancelled["reason"]) == ("cancelled", "recovered")
     assert cancelled["triggered_at"] == timer["triggered_at"]
     assert cancelled.get("submitted_at") is None
     assert not entry.runtime_data.alerts.handles and len(calls) == before
 
     edited = offline(await action(DOMAIN, "set_alert", edit))
-    assert edited["enabled"] and edited["timing_overridden"]
+    assert edited["enabled"] and edited["custom"]
     assert (edited["hold_seconds"], edited["cooldown_minutes"]) == (1, 3)
-    # A slow Floor Plan refresh can leave the popup visible after the vacuum
-    # has reconnected. Even then its now-stale warning must not be sent.
+    # A second recovery also cancels the shortened timer before dispatch.
     await disconnect()
     assert offline(await listing())["pending"]
     hass.states.async_set(vacuum, "docked")
@@ -502,7 +496,6 @@ async def verify_offline_timing(hass, entry, action, calls, user, publish):
     stale = stale_history[0]
     assert (stale["status"], stale["reason"]) == ("cancelled", "recovered")
     assert stale.get("submitted_at") is None and len(calls) == before
-    await publish([])
 
     await disconnect()
     pending = offline(await listing())["pending"]
@@ -512,7 +505,7 @@ async def verify_offline_timing(hass, entry, action, calls, user, publish):
     submitted = result["history"][0]
     assert len(calls) == before + 1 and calls[-1][0][-2] == PHONE
     assert "Robot offline" in calls[-1][0][-1]
-    assert submitted["name"] == definition["label"]
+    assert submitted["name"] == definition["name"]
     assert (submitted["source"], submitted["status"]) == ("alert", "sent")
     assert submitted["triggered_at"] == pending["triggered_at"]
     assert pending["due_at"] <= submitted["submitted_at"] <= submitted["time"]
@@ -529,42 +522,31 @@ async def verify_offline_timing(hass, entry, action, calls, user, publish):
     )
 
 
-async def verify_alerts(hass, entry, action, calls, owner, user, entities):
-    """Simulated Floorplan manager and real HA service and state dispatch."""
-    from types import SimpleNamespace
-
+async def start_alerts(hass, entry):
+    """Deliver Core's start event when testing a fresh setup or a reload."""
     from homeassistant.core import CoreState
 
-    alerts = entry.runtime_data.alerts
     if hass.state is not CoreState.running:
         # bootstrap.async_from_config_dict prepares HA, then normal Core emits this event.
         hass.bus.async_fire("homeassistant_started")
         await hass.async_block_till_done()
-    assert alerts._active
+    assert entry.runtime_data.alerts._active
+
+
+async def verify_alerts(hass, entry, action, calls, owner, user, entities):
+    """Exercise direct entity alerts through real HA service and state dispatch."""
+    await start_alerts(hass, entry)
+    alerts = entry.runtime_data.alerts
     gateway = {"entry_id": entry.entry_id}
-    sensor = "sensor.floorplan_alert_manager"
     smoke = "binary_sensor.unit_smoke"
     fault = "binary_sensor.other"
     temp = "sensor.fixture_temperature"
-    raw = [
-        {"entity": smoke, "severity": "critical", "label": "Unit smoke", "kind": "on"},
-        {"entity": fault, "severity": "warning", "label": "Other", "kind": "on"},
-        {
-            "entity": smoke,
-            "severity": "unavailable",
-            "label": "Smoke offline",
-            "kind": "unavailable",
-        },
-    ]
-    hass.data["floorplan_alert_manager"] = SimpleNamespace(rules=raw + [raw[0]])
     hass.states.async_set(temp, "30")
     hass.states.async_set(smoke, "off")
     hass.states.async_set(fault, "off")
-    item = {"id": smoke + "|on", "severity": "critical", "acknowledged": False}
-    other = {"id": fault + "|on", "severity": "warning", "acknowledged": False}
 
-    async def publish(items):
-        hass.states.async_set(sensor, str(len(items)), {"alerts": items})
+    async def publish(entity, state, **attrs):
+        hass.states.async_set(entity, state, attrs)
         await asyncio.sleep(0.035)
         await hass.async_block_till_done()
 
@@ -602,35 +584,46 @@ async def verify_alerts(hass, entry, action, calls, owner, user, entities):
         )
     await deny("send_sms", {**gateway, "to": PHONE, "message": "test"}, None)
     await deny("send_sms", {**gateway, "to": PHONE, "message": "test"}, owner)
-    await publish([item])
-    items = (await action(DOMAIN, "list_alerts", gateway))["rules"]
-    assert sum(r["source"] == "floorplan" for r in items) == 3
+    await publish(smoke, "on")
+    settings = await change(
+        "save",
+        rule={
+            "entity_id": smoke,
+            "severity": "critical",
+            "condition": "equals",
+            "value": "on",
+            "name": "Unit smoke",
+            "message": "Critical - Unit smoke",
+            "cooldown_minutes": 5,
+        },
+    )
+    items = settings["rules"]
     assert not any(r["enabled"] for r in items)
     critical = next(r for r in items if r["name"] == "Unit smoke")
     assert critical["active"]
     assert critical["hold_seconds"] == 0
     key = critical["id"]
     await change("toggle", id=key, enabled=True)
-    await publish([item, other])
-    await publish([{**item, "acknowledged": True}])
-    await publish([item])
+    await publish(fault, "on")
+    await publish(smoke, "on", battery=83)
+    await publish(smoke, "on", battery=82)
     assert len(calls) == start
-    await publish([])
-    await publish([other])
+    await publish(smoke, "off")
+    await publish(fault, "off")
     assert len(calls) == start
-    await publish([other, item])
+    await publish(smoke, "on")
     assert len(calls) == start + 1, alerts.history
     assert calls[-1][0][-1] == "Critical - Unit smoke" and calls[-1][0][-2] == PHONE
-    await publish([])
-    await publish([item])
+    await publish(smoke, "off")
+    await publish(smoke, "on")
     assert len(calls) == start + 1
     assert alerts.history[0]["status"] == "skipped"
     await change("toggle", id=key, enabled=False)
-    await publish([])
-    await publish([item])
+    await publish(smoke, "off")
+    await publish(smoke, "on")
     assert len(calls) == start + 1
     print(
-        "All rules off by default, activation only, acknowledgement, cooldown and permissions OK"
+        "All rules off by default, activation only, attribute updates, cooldown and permissions OK"
     )
     body = {
         "entity_id": temp,
@@ -657,7 +650,9 @@ async def verify_alerts(hass, entry, action, calls, owner, user, entities):
             owner,
         )
     settings = await change("save", rule=body)
-    manual = next(r for r in settings["rules"] if r["custom"])
+    manual = next(
+        r for r in settings["rules"] if r["custom"] and r["entity_id"] == temp
+    )
     assert not manual["enabled"]
     uid = manual["id"]
     await change("toggle", id=uid, enabled=True)
@@ -689,7 +684,7 @@ async def verify_alerts(hass, entry, action, calls, owner, user, entities):
     await change("toggle", id=uid, enabled=False)
     assert not alerts.pending and not alerts.handles
     await change("delete", id=uid)
-    assert not alerts.custom
+    assert set(alerts.custom) == {key}
     print(
         "Custom create, edit, numeric crossing, fixed text, clear/disable while pending, delete OK"
     )
@@ -803,7 +798,7 @@ async def verify_alerts(hass, entry, action, calls, owner, user, entities):
     print(
         "New independent alert, one simulated threshold submission, HA failure notice, counts and no retry OK"
     )
-    await verify_offline_timing(hass, entry, action, calls, user, publish)
+    await verify_offline_timing(hass, entry, action, calls, user)
     return key, len(calls)
 
 
@@ -839,16 +834,14 @@ async def verify_discovered_alerts(hass, entry, action, calls, user):
     async def toggle(key, on=True):
         return await edit(key, "toggle", enabled=on)
 
-    # Discovery works without the optional dashboard. Existing enabled settings
-    # remain local and untouched if its source disappears and returns.
-    manager = hass.data.pop("floorplan_alert_manager")
+    # New suggestions never arm themselves or change existing rules.
     hass.states.async_set(
         smoke, "off", {"device_class": "smoke", "friendly_name": "Sample alarm"}
     )
     temp_attrs = {"device_class": "temperature", "unit_of_measurement": "°C"}
     hass.states.async_set(temp, "18", temp_attrs)
     rows = await read()
-    assert not any(r["source"] == "floorplan" and not r["missing"] for r in rows)
+    assert not any(r["source"] == "floorplan" for r in rows)
     auto = [r for r in rows if r["source"] == "discovery"]
     assert not any(r["enabled"] for r in auto)
     alarm = next(
@@ -860,40 +853,20 @@ async def verify_discovered_alerts(hass, entry, action, calls, user):
         "repairs",
         "notifications",
     }
-    hass.data["floorplan_alert_manager"] = manager
     assert prior == engine.enabled and len(calls) == count
 
-    # An unmodified equivalent is omitted. If a manager is added later,
-    # an explicitly enabled matching manager rule takes priority.
     entry.runtime_data.last_send = None
     await edit(alarm["id"], "toggle", enabled=True, preview=alarm["preview"])
-    duplicate = {
-        "entity": smoke,
-        "kind": "on",
-        "severity": "critical",
-        "label": "Original smoke rule",
-    }
-    manager.rules.append(duplicate)
-    fp = next(
-        r
-        for r in await read()
-        if r["entity_id"] == smoke and r["source"] == "floorplan"
-    )
-    rows = await toggle(fp["id"])
-    assert next(r for r in rows if r["id"] == alarm["id"])["shadowed"]
     hass.states.async_set(smoke, "on", {"device_class": "smoke"})
     await settle()
-    assert len(calls) == count and alarm["id"] not in engine.pending
-    floor = "sensor.floorplan_alert_manager"
-    hass.states.async_set(floor, "1", {"alerts": [{"id": smoke + "|on"}]})
-    await settle()
-    assert len(calls) == count + 1 and calls[-1][0][-1] == fp["message"]
+    assert len(calls) == count + 1 and calls[-1][0][-1] == alarm["message"]
     count = len(calls)
-    await toggle(alarm["id"], False)
-    assert not any(r["id"] == alarm["id"] for r in await read())
-    await toggle(fp["id"], False)
-    manager.rules.remove(duplicate)
-    hass.states.async_set(floor, "0", {"alerts": []})
+    hass.states.async_set(smoke, "on", {"device_class": "smoke", "battery": 71})
+    await settle()
+    assert len(calls) == count and alarm["id"] not in engine.pending
+    rows = await toggle(alarm["id"], False)
+    assert not next(r for r in rows if r["id"] == alarm["id"])["enabled"]
+    hass.states.async_set(smoke, "off", {"device_class": "smoke"})
     await settle()
 
     # Controller permissions and fixed content with re-confirmation.
@@ -931,7 +904,7 @@ async def verify_discovered_alerts(hass, entry, action, calls, user):
     count = len(calls)
     assert all(engine.enabled[k] == r for k, r in prior.items())
     print(
-        "Automatic discovery without a dashboard, Floor Plan priority, permissions and threshold edge OK"
+        "Automatic discovery, direct smoke activation, permissions and threshold edge OK"
     )
 
     # Persistent notifications use the public callback, without sending
@@ -1284,14 +1257,14 @@ async def verify_discovery_filters(hass, entry, action, calls, user):
     current = await action(DOMAIN, "set_alert", {**target, "enabled": False})
     assert playing not in suggestions(current)
 
-    # The existing temperature override and Floor Plan offline switch stay
+    # The existing temperature override and custom offline switch stay
     # armed. Their unconfigured sibling suggestions can still be excluded.
     protected = ["sensor.discovery_temperature", "vacuum.robot_fixture"]
     current = await apply(current, entities=protected)
     assert current["discovery"]["protected"] >= 1
     saved = [r for r in current["rules"] if r["entity_id"] in protected]
     assert len(saved) == 2 and all(r["enabled"] and not r["missing"] for r in saved)
-    assert {r["source"] for r in saved} == {"floorplan", "discovery"}
+    assert {r["source"] for r in saved} == {"custom", "discovery"}
     assert engine.enabled == armed and not engine.pending
     assert len(calls) == sent
     # A device detected after the review must remain new across two reloads.
@@ -1312,6 +1285,111 @@ async def verify_discovery_filters(hass, entry, action, calls, user):
         "Media filtering, unavailable duration, saved alert protection and explicit review OK"
     )
     return current["discovery"]["settings"], key
+
+
+async def stage_legacy_alert(hass, entry):
+    """Upgrade an actual stored snapshot while the config entry is unloaded."""
+    from custom_components.tplink_deco_sms.alerts import store_for
+
+    store = store_for(hass, entry)
+    state = await store.async_load()
+    key = "f_" + "a" * 32
+    state["enabled"][key] = {
+        "id": key,
+        "source": "floorplan",
+        "custom": False,
+        "entity_id": "binary_sensor.other",
+        "name": "Private warning",
+        "message": "Former approved text",
+        "severity": "warning",
+        "condition": "floorplan",
+        "value": "opaque-old-condition",
+        "hold_seconds": 0,
+        "cooldown_minutes": 15,
+    }
+    state["timings"][key] = {"hold_seconds": 0, "cooldown_minutes": 7}
+    await store.async_save(state)
+
+
+async def verify_legacy_review(hass, entry, action, calls, draft_id, target):
+    """Only explicit review, saving and re-enabling can arm the migrated rule."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.tplink_deco_sms import diagnostics
+
+    await start_alerts(hass, entry)
+    registry = ir.async_get(hass)
+    issue_id = f"alert_review_{entry.entry_id}"
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue and issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_key == "alert_review" and not issue.is_fixable
+    gateway = {"entry_id": entry.entry_id}
+    rows = (await action(DOMAIN, "list_alerts", gateway))["rules"]
+    drafts = [r for r in rows if r.get("review_required")]
+    assert len(drafts) == 1
+    draft = drafts[0]
+    assert draft["id"] == draft_id and draft["source"] == "custom"
+    assert draft["value"] == "" and not draft["enabled"] and not draft["active"]
+    assert draft["name"] == "Private warning"
+    assert draft["message"] == "Former approved text"
+    assert draft["entity_id"] == "binary_sensor.other"
+    assert (draft["hold_seconds"], draft["cooldown_minutes"]) == (0, 7)
+    assert not any(r["source"] == "floorplan" for r in rows)
+    assert "opaque-old-condition" not in json.dumps(rows)
+    report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    for private in (draft["name"], draft["message"], draft["entity_id"], draft_id):
+        assert private not in json.dumps(report)
+        assert private not in json.dumps(issue.translation_placeholders)
+
+    async def change(operation, **kwargs):
+        result = await action(
+            DOMAIN,
+            "set_alert",
+            {**gateway, "id": draft_id, "operation": operation, **kwargs},
+        )
+        return next(r for r in result["rules"] if r["id"] == draft_id)
+
+    sent = len(calls)
+    await action("switch", "turn_on", target, response=False)
+    await hass.async_block_till_done()
+    assert entry.data["send_enabled"]
+    try:
+        await change("toggle", enabled=True)
+    except HomeAssistantError:
+        pass
+    else:
+        raise AssertionError("A draft was armed without a reviewed condition")
+    hass.states.async_set(draft["entity_id"], "on")
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, issue_id)
+    settings = {
+        name: draft[name]
+        for name in (
+            "name",
+            "entity_id",
+            "message",
+            "severity",
+            "hold_seconds",
+            "cooldown_minutes",
+        )
+    }
+    saved = await change(
+        "save", rule={**settings, "condition": "equals", "value": "on"}
+    )
+    assert not saved.get("review_required") and not saved["enabled"]
+    assert not registry.async_get_issue(DOMAIN, issue_id)
+    assert (await change("toggle", enabled=True))["enabled"]
+    await hass.async_block_till_done()
+    assert len(calls) == sent and not entry.runtime_data.alerts.pending
+    hass.states.async_set(draft["entity_id"], "off")
+    await hass.async_block_till_done()
+    hass.states.async_set(draft["entity_id"], "on")
+    await asyncio.sleep(0.05)
+    await hass.async_block_till_done()
+    assert len(calls) == sent + 1 and calls[-1][0][-1] == draft["message"], (
+        entry.runtime_data.alerts.history[:2]
+    )
+    print("Stored alert migration, warning, draft lockout and explicit review OK")
 
 
 async def run(hass, version):
@@ -1856,11 +1934,19 @@ async def run(hass, version):
     await hass.async_block_till_done()
     assert not frontend.async_panel_exists(hass, ROUTE)
     assert not hass.services.has_service(DOMAIN, "list_gateways")
+    if current:
+        await stage_legacy_alert(hass, entry)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     panel(hass, version)
     assert set(hass.services.async_services()[DOMAIN]) == actions
     assert state("sms_status") == "ok"
+    if current:
+        [draft_id] = [
+            key
+            for key, rule in entry.runtime_data.alerts.custom.items()
+            if rule.get("review_required")
+        ]
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     panel(hass, version)
@@ -1877,7 +1963,7 @@ async def run(hass, version):
         assert saved["enabled"] and saved["overridden"] and saved["value"] == "26"
         assert saved["message"] == "Check temperature" and saved["pending"] is None
         offline = next(r for r in listing["rules"] if r["name"] == "Robot offline")
-        assert offline["enabled"] and offline["timing_overridden"]
+        assert offline["enabled"] and offline["custom"]
         assert (offline["hold_seconds"], offline["cooldown_minutes"]) == (1, 3)
         assert offline["pending"] is None
         assert any(
@@ -1887,6 +1973,7 @@ async def run(hass, version):
             for row in listing["history"]
         )
         print("Rule persistence and private history survived reload without replay")
+        await verify_legacy_review(hass, entry, action, calls, draft_id, target)
     print("Unload, setup, reload and service recovery OK")
     assert await hass.config_entries.async_unload(entry.entry_id)
 

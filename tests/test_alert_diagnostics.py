@@ -23,9 +23,9 @@ class AlertDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         registry.async_get_entity_id.return_value = None
         registry.async_get.return_value = None
         self.enterContext(patch.object(rules.er, "async_get", return_value=registry))
-        self.states = {rules.FLOOR: State(rules.FLOOR, "0", {"alerts": []})}
-        self.definitions = []
+        self.states = {}
         self.hass = SimpleNamespace(
+            data={},
             bus=Mock(),
             states=SimpleNamespace(
                 get=self.states.get,
@@ -33,7 +33,6 @@ class AlertDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
                     s for s in self.states.values() if s.domain == domain
                 ],
             ),
-            data={"floorplan_alert_manager": SimpleNamespace(rules=self.definitions)},
         )
         self.co = SimpleNamespace(
             data={},
@@ -80,80 +79,83 @@ class AlertDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         self.submit.assert_not_awaited()
         return report["alerts"]
 
-    async def test_floor_plan_timing_activation_and_reference_privacy(self):
-        self.definitions.extend(
-            {
-                "entity": f"binary_sensor.private_alarm_{i}",
-                "kind": "on" if i < 33 else "unavailable",
-                "label": f"Private alert {i}",
-                "severity": "critical"
-                if i < 23
-                else "warning"
-                if i < 33
-                else "unavailable",
-            }
-            for i in range(50)
+    def legacy_selection(self, index):
+        critical = index < 5
+        return {
+            "id": f"f_private{index}",
+            "source": "floorplan",
+            "condition": "floorplan",
+            "value": "private opaque trigger",
+            "message": "private fixed SMS",
+            "entity_id": f"binary_sensor.private_alarm_{index}",
+            "name": f"Private {index}",
+            "severity": "critical" if critical else "unavailable",
+            "hold_seconds": 0 if critical else 15,
+            "cooldown_minutes": 5 if critical else 15,
+        }
+
+    async def test_migration_reports_unarmed_drafts_without_disclosing_settings(self):
+        selected = [self.legacy_selection(i) for i in range(6)]
+        self.store.async_load.return_value = {"enabled": {r["id"]: r for r in selected}}
+        with patch.object(alerts.ir, "async_create_issue") as warning:
+            await self.start()
+        self.assertEqual(
+            warning.call_args.kwargs["translation_placeholders"], {"count": "6"}
         )
-        self.states[rules.FLOOR] = State(
-            rules.FLOOR, "1", {"alerts": [{"id": "binary_sensor.private_alarm_0|on"}]}
-        )
-        floor = list(rules.floor_rules(self.hass).values())
-        for rule in floor[:5] + [floor[33]]:
-            self.engine.enabled[rule["id"]] = rule
-        self.engine.history.append({"name": "Private history", "message_id": 57291})
+        self.assertNotIn("private fixed", repr(warning.call_args))
         result = await self.report()
         summary = result["summary"]
-        self.assertEqual(summary["floorplan_rules"], 50)
-        self.assertEqual(summary["enabled_floorplan"], 6)
-        self.assertEqual(summary["active_alerts"], 1)
+        self.assertEqual(summary["review_required"], 6)
+        self.assertEqual(summary["enabled_alerts"], 0)
+        self.assertEqual(summary["pending_alerts"], 0)
         self.assertEqual(summary["missing_alerts"], 0)
-        self.assertEqual(summary["enabled_by_severity"]["critical"], 5)
-        self.assertEqual(summary["enabled_by_severity"]["unavailable"], 1)
-        rows = {r["diagnostic_ref"]: r for r in result["rules"]}
-        self.assertEqual(len(rows), 50)
-        listing = self.engine.listing(remember=False)
-        refs = {r["id"]: r["diagnostic_ref"] for r in listing["rules"]}
-        for i, rule in enumerate(floor):
-            ref = refs[rule["id"]]
-            self.assertRegex(ref, r"^[A-F0-9]{16}$")
-            row = rows[ref]
-            self.assertEqual(row["enabled"], i < 5 or i == 33)
-            self.assertEqual(row["active"], i == 0)
-            self.assertEqual(row["hold_seconds"], 15 if i >= 33 else 0)
-            self.assertEqual(row["cooldown_minutes"], 5 if i < 23 else 15)
+        rows = result["rules"]
+        self.assertEqual(len({r["diagnostic_ref"] for r in rows}), 6)
+        self.assertEqual(sum(r["severity"] == "critical" for r in rows), 5)
+        for row in rows:
+            self.assertRegex(row["diagnostic_ref"], r"^[A-F0-9]{16}$")
+            self.assertTrue(row["review_required"])
+            self.assertEqual(row["source"], "custom")
+            self.assertFalse(row["enabled"] or row["active"])
+            delay = 0 if row["severity"] == "critical" else 15
+            self.assertEqual(row["hold_seconds"], delay)
+            self.assertEqual(row["cooldown_minutes"], 5 if not delay else 15)
         encoded = json.dumps(result).lower()
         for secret in (
             "private",
             "binary_sensor.",
             "+12025550129",
             "history",
-            floor[0]["id"],
+            "floorplan",
             self.engine.snapshot()["diagnostic_key"],
         ):
             self.assertNotIn(secret, encoded)
 
     async def test_references_survive_reload_but_are_scoped_to_the_gateway(self):
-        self.definitions.append({"entity": "binary_sensor.private_alarm"})
+        rule = rules.review_draft(self.legacy_selection(0), {})
+        self.engine.custom[rule["id"]] = rule
         first = (await self.report())["rules"][0]["diagnostic_ref"]
         self.store.async_load.return_value = deepcopy(self.engine.snapshot())
+        self.enterContext(patch.object(alerts.ir, "async_create_issue"))
         await self.start()
         self.assertEqual((await self.report())["rules"][0]["diagnostic_ref"], first)
         self.entry.entry_id = "another_private_gateway"
-        self.store.async_load.return_value = {}
+        self.store.async_load.return_value = {"custom": {rule["id"]: rule}}
         await self.start()
         self.assertNotEqual((await self.report())["rules"][0]["diagnostic_ref"], first)
 
-    async def test_floor_plan_change_reports_effective_approved_settings(self):
-        source = {"entity": "binary_sensor.private_alarm", "severity": "critical"}
-        self.definitions.append(source)
-        self.engine.enabled.update(rules.floor_rules(self.hass))
-        source["severity"] = "warning"
+    async def test_changed_definition_reports_effective_approved_settings(self):
+        rule = rules.review_draft(self.legacy_selection(0), {})
+        rule.pop("review_required")
+        rule["value"] = "on"
+        self.engine.custom[rule["id"]] = {**rule, "severity": "warning"}
+        self.engine.enabled[rule["id"]] = rule
         report = await self.report()
         (row,) = report["rules"]
         self.assertTrue(row["definition_changed"])
         self.assertEqual(row["severity"], "critical")
         self.assertEqual(row["cooldown_minutes"], 5)
-        self.assertEqual(report["summary"]["floorplan_by_severity"]["critical"], 1)
+        self.assertEqual(report["summary"]["enabled_by_severity"]["critical"], 1)
 
     async def test_media_filter_first_scan_and_new_devices_do_not_change_on_download(
         self,

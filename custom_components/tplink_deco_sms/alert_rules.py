@@ -1,4 +1,4 @@
-"""Resolve the local Floorplan Alert Manager's own rule IDs and HA state rules."""
+"""Resolve independent Home Assistant entity and network alert rules."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from homeassistant.helpers import entity_registry as er
 from . import api
 from .const import DOMAIN
 
-FLOOR = "sensor.floorplan_alert_manager"
 LEVELS = ("critical", "warning", "unavailable", "info")
 FIELDS = frozenset(
     {
@@ -70,14 +69,6 @@ def timing(payload):
     return dict(payload)
 
 
-def floor_offline(rule):
-    """Only direct unavailability checks can use entity recovery as a second veto."""
-    return (
-        rule["source"] == "floorplan"
-        and rule["value"] == rule["entity_id"] + "|unavailable"
-    )
-
-
 def default_hold(rule):
     """Apply the same defaults to new rules and previously enabled built-ins."""
     if rule["severity"] == "critical":
@@ -85,7 +76,6 @@ def default_hold(rule):
     if (
         rule["severity"] == "unavailable"
         or rule.get("id", "").startswith("d_node_")
-        or (rule.get("source") == "floorplan" and "|unavailable" in rule["value"])
         or (
             rule["condition"] == "equals"
             and isinstance(rule["value"], str)
@@ -126,22 +116,6 @@ def custom(hass, payload, identifier=None):
     return rule
 
 
-def _key(rule):
-    """Match Floorplan Alert Manager 1.1 identifiers, including report-specific suffixes."""
-    key = rule.get("kind", "on")
-    if rule.get("attribute"):
-        key += ":" + str(rule["attribute"])
-    if rule.get("threshold") is not None:
-        key += ":" + str(rule["threshold"])
-    if rule.get("values"):
-        key += ":" + ",".join(str(v) for v in rule["values"])
-    return rule["entity"] + "|" + key
-
-
-def _ident(key):
-    return "f_" + hashlib.sha256(key.encode()).hexdigest()[:32]
-
-
 def _message(level, name):
     text = level.capitalize() + " - " + name
     # Keep one segment even for a non-ASCII label.
@@ -152,46 +126,24 @@ def _message(level, name):
     return text
 
 
-def floor_rules(hass):
-    """Read live definitions only. The manager remains responsible for evaluating them."""
-    manager = hass.data.get("floorplan_alert_manager")
-    rows = getattr(manager, "rules", None)
-    output = {}
-    if not isinstance(rows, (list, tuple)):
-        return output
-    for raw in rows:
-        if not isinstance(raw, dict) or not isinstance(raw.get("entity"), str):
-            continue
-        try:
-            key = _key(raw)
-        except (TypeError, KeyError):
-            continue
-        level = raw.get("severity", "warning")
-        if level not in LEVELS:
-            level = "info"
-        name = " ".join(str(raw.get("label") or raw["entity"]).split())[:100]
-        source = "Floorplan · " + raw["entity"]
-        identifier = _ident(key)
-        output.setdefault(
-            identifier,
-            {
-                "id": identifier,
-                "name": name,
-                "source": "floorplan",
-                "custom": False,
-                "entity_id": raw["entity"],
-                "description": source,
-                "condition": "floorplan",
-                "value": key,
-                "severity": level,
-                "hold_seconds": 0,
-                "cooldown_minutes": 5 if level == "critical" else 15,
-                "message": _message(level, name),
-            },
-        )
-    for rule in output.values():
-        rule["hold_seconds"] = default_hold(rule)
-    return output
+def review_draft(approved, timing_override):
+    """Keep local settings only. A retired source's condition is not portable."""
+    severity = approved["severity"]
+    hold = approved.get(
+        "hold_seconds", OFFLINE_DELAY if severity == "unavailable" else 0
+    )
+    cooldown = approved.get("cooldown_minutes", 5 if severity == "critical" else 15)
+    return {
+        "id": "c_" + uuid4().hex,
+        "custom": True,
+        "source": "custom",
+        "review_required": True,
+        "condition": "equals",
+        "value": "",
+        **{k: approved[k] for k in ("entity_id", "name", "message", "severity")},
+        "hold_seconds": timing_override.get("hold_seconds", hold),
+        "cooldown_minutes": timing_override.get("cooldown_minutes", cooldown),
+    }
 
 
 def network_rules(hass, entry):
@@ -470,26 +422,6 @@ def server_rules(hass):
     return result
 
 
-def active_floor(state):
-    if state is None or state.state in ("unknown", "unavailable"):
-        return {}
-    rows = state.attributes.get("alerts", [])
-    if not isinstance(rows, (list, tuple)):
-        return {}
-    items = {}
-    for row in rows:
-        if (
-            not isinstance(row, dict)
-            or not isinstance(row.get("id"), str)
-            or not row["id"]
-        ):
-            continue
-        key = row.get("rule_id") or row["id"]
-        if isinstance(key, str):
-            items.setdefault(key, row)
-    return items
-
-
 def held_sample(state):
     return (
         state is not None
@@ -504,8 +436,8 @@ def match(rule, state):
     if rule["source"] == "reminder":
         # A run is a point in time. An enabled automation is never an active alarm.
         return False
-    if rule["source"] == "floorplan":
-        return rule["value"] in active_floor(state)
+    if rule.get("review_required"):
+        return False
     if rule["condition"] == "equals":
         return state.state == rule["value"]
     if state.state in ("unavailable", "unknown"):
@@ -522,7 +454,7 @@ def match(rule, state):
 
 
 def watch(rule):
-    return FLOOR if rule["source"] == "floorplan" else rule["entity_id"]
+    return rule["entity_id"]
 
 
 def configure(rule, payload):
@@ -548,32 +480,3 @@ def configure(rule, payload):
             raise ServiceValidationError("Check the threshold and its unit.")
         content["value"] = val
     return content, settings
-
-
-def floor_triggers(definitions):
-    """Index comparable, direct Floor Plan triggers without altering manager IDs."""
-    triggers = set()
-    for rule in definitions:
-        if rule["source"] != "floorplan":
-            continue
-        entity = rule["entity_id"]
-        predicate = rule["value"].removeprefix(entity + "|")
-        kind, _, args = predicate.partition(":")
-        if kind in ("above", "below"):
-            if (value := _number(args)) is not None:
-                triggers.add((entity, kind, value))
-        elif kind in ("state", "equals"):
-            for state in args.split(","):
-                triggers.add((entity, "equals", state))
-        elif not args:
-            triggers.add((entity, "equals", kind))
-    return triggers
-
-
-def covered(rule, triggers):
-    if rule["source"] != "discovery" or rule["condition"] == "system":
-        return False
-    value = rule["value"]
-    if rule["condition"] in ("above", "below"):
-        value = _number(value)
-    return (rule["entity_id"], rule["condition"], value) in triggers

@@ -2,7 +2,7 @@
 
 The two outgoing templates start in preview mode. The third template creates a local notification for incoming messages. Installing a template creates no automation and sends no SMS.
 
-**Optional for v0.1.4.** Start in **Deco SMS → Open overview → Alerts → View discovered** to choose alerts for this Home Assistant installation. [Automatic discovery](README.md#automatic-alert-discovery) works without dashboard YAML or a Floor Plan manager. The panel also manages existing Floor Plan, network and custom rules. New suggestions are off until enabled. Upgrading does not require reinstalling any blueprint.
+**Optional for v0.1.5.** Start in **Deco SMS → Open overview → Alerts → View discovered** to choose alerts for this Home Assistant installation. [Automatic discovery](README.md#automatic-alert-discovery) works without dashboard YAML. The panel also manages network and custom rules. New suggestions are off until enabled. Upgrading does not require reinstalling any blueprint.
 
 | What you want | Where to configure it |
 | --- | --- |
@@ -12,7 +12,7 @@ The two outgoing templates start in preview mode. The third template creates a l
 | SMS for just one persistent notification ID | Use **Selected Home Assistant notification** below. Keep the broader **Home Assistant system** notification switch off. |
 | A local notice about a newly received SMS | Use **Incoming message** below. |
 
-Leave **External SMS automations** off if you only want the panel’s selected rules to send automatically. Outgoing blueprints need an explicit opt-in to that setting and operate independently of the switches. The panel’s duplicate check for Floor Plan conditions does not cover automations. Selecting the same incident in both places can send two messages.
+Leave **External SMS automations** off if you only want the panel’s selected rules to send automatically. Outgoing blueprints need an explicit opt-in to that setting and operate independently of the switches. Selecting the same incident in both places can send two messages.
 
 ## Install from the panel
 

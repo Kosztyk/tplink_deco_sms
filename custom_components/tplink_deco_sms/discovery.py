@@ -220,7 +220,6 @@ def _identity(state: State, entry: er.RegistryEntry | None, trigger: _Trigger) -
 def _excluded(state: State, entry: er.RegistryEntry | None) -> bool:
     return bool(
         state.attributes.get("restored")
-        or state.entity_id == alert_rules.FLOOR
         or getattr(entry, "platform", None) == DOMAIN
         or getattr(entry, "disabled_by", None)
         or getattr(entry, "hidden_by", None)

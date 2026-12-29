@@ -1,5 +1,11 @@
 {
   "title": "TP-Link Deco SMS",
+  "issues": {
+    "alert_review": {
+      "title": "Verifică alertele SMS dezactivate",
+      "description": "Sursa Plan locuință a fost eliminată. Numărul de alerte SMS active anterior și salvate acum drept ciorne dezactivate este {count}. Acestea nu mai trimit mesaje. În Deco SMS, deschide Alerte și verifică fiecare ciornă. Alege o entitate, introdu starea sau pragul, salvează și apoi activează alerta. Șterge ciorna dacă ai înlocuit-o. Simpla salvare nu activează alerta."
+    }
+  },
   "config": {
     "step": {
       "user": {

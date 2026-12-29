@@ -26,7 +26,7 @@ window.clearTimeout=i=>{timers.delete(i);originalClear(i)};
 window.tick=async()=>{if(timers.size!==1)throw Error('wrong timer count '+timers.size);const [id,fn]=timers.entries().next().value;timers.delete(id);await fn()};
 window.expandFixture=()=>{
   rules[0].active=true;
-  rules.push(...Array.from({length:110},(_,i)=>({severity:"unavailable",enabled:i===1,id:"test"+i,name:"Device "+i,custom:false,source:"floorplan",description:"Offline device",description_ro:"Dispozitiv indisponibil",active:i===2,acknowledged:i===2,missing:i<2,message:"Check device"})));
+  rules.push(...Array.from({length:110},(_,i)=>({severity:"unavailable",enabled:i===1,id:"test"+i,name:"Device "+i,custom:false,source:"network",description:"Offline device",description_ro:"Dispozitiv indisponibil",active:i===2,missing:i<2,message:"Check device"})));
   init();
 };
 const g={entry_id:'one',title:'Demo',online:true,mailbox:true,recipient_configured:false,can_send:true,send_enabled:true,poll_inbox:true,external_automations:false,inbox_seconds:120};
@@ -60,7 +60,7 @@ window.catalogue=(language='en')=>{
     {...defaults[0],device_key:"a",integration:"local_hub"},
     {...defaults[2],device_key:"a",integration:"cloud_hub",enabled:true,active:true},
     {...defaults[7]},
-    {...defaults[6],id:"original",source:"floorplan",name:"Original offline",enabled:true,diagnostic_ref:"EBD615A40ABCD123"},
+    {...defaults[6],id:"original",source:"custom",custom:true,name:"Original offline",enabled:true,diagnostic_ref:"EBD615A40ABCD123"},
     {...defaults[6],device_key:"b",integration:"robot",enabled:false,active:true},
   ];
   discovery={
@@ -94,7 +94,7 @@ async function callWS(c){calls.push(c);
  if(c.service==='set_alert'){
    if(fail)throw Error();
    const i=rules.findIndex(r=>r.id===d.id);
-   if(d.operation==='save'){const r={...d.rule,id:'custom1',enabled:false,custom:true};if(i<0)rules.push(r);else rules[i]=r}
+   if(d.operation==='save'){const r={...d.rule,id:d.id||'custom1',enabled:false,custom:true,source:"custom"};if(i<0)rules.push(r);else rules[i]=r}
    else if(d.operation==='configure'){
      if(i<0||rules[i].source!=='discovery')throw Error();
      const override=Boolean(Object.keys(d.rule).length);
@@ -133,7 +133,7 @@ async function callWS(c){calls.push(c);
 }
 window.init=(language='en')=>{document.body.replaceChildren();let root=document.createElement('PANEL_TAG');root.hass={callWS,states,user,language};document.body.appendChild(root)};
 window.offline=()=>{
-  rules.push({id:"vacuum",name:"Robot offline",source:"floorplan",description:"Floorplan · vacuum.robot",
+  rules.push({id:"vacuum",name:"Robot offline",source:"network",description:"Offline device",
    severity:"unavailable",hold_seconds:15,cooldown_minutes:15,custom:false,enabled:true,message:"Offline"});
 };
 window.pending=()=>{
@@ -309,8 +309,7 @@ def scenario(browser, width):
         size("high-volume")
         click("Expand all")
         assert switches.count() == 113
-        assert page.get_by_text("Active", exact=True).is_visible()
-        assert page.get_by_text("Acknowledged", exact=True).is_visible()
+        assert page.get_by_text("Active", exact=True).count() == 2
         assert page.get_by_role("switch", name="Device 0", exact=True).is_disabled()
         previously_enabled = page.get_by_role("switch", name="Device 1", exact=True)
         assert previously_enabled.is_enabled()
@@ -488,13 +487,15 @@ def scenario(browser, width):
         assert page.evaluate("JSON.stringify(rules)") == before_remove
         assert not page.evaluate("calls.some(c=>c.service==='send_sms')")
 
-        # A fresh installation without the optional Floorplan or TrueNAS sources.
+        # A fresh installation has no legacy alert sources or drafts.
         page.evaluate("discover()")
         click("Alerts")
         mode = field("Filter alerts")
         mode.wait_for()
         options = mode.locator("option").evaluate_all("(a)=>a.map(o=>o.value)")
-        assert not {"floorplan", "manual", "server", "reminder"}.intersection(options)
+        assert not {"floorplan", "manual", "server", "reminder", "drafts"}.intersection(
+            options
+        )
         assert {"network", "discovery"}.issubset(options)
         assert len([k for k in options if k.startswith("discovery:")]) == 8
         assert switches.count() == 10
@@ -504,25 +505,72 @@ def scenario(browser, width):
         click("View discovered")
         assert mode.input_value() == "discovery" and switches.count() == 9
         assert not page.locator("img").count()
-        # A Floor Plan manager appears later. Covered suggestions may still
-        # be edited or turned off, but cannot be armed a second time.
+        # Only the saved custom draft is retained. The administrator must choose
+        # the new condition before it can ever be enabled. Other rules still work.
         mode.blur()
         page.evaluate("""() => {
-          for (const id of ["smoke", "door"]) {
-            const r = rules.find(r => r.id === id);
-            Object.assign(r, {shadowed:true, overridden:true, enabled:id==='door'});
-            rules.push({...r, id:"fp_"+id, source:"floorplan", name:"Floor Plan "+id,
-                        shadowed:false, enabled:true});
-          }
+          const draft={source:"custom",custom:true,enabled:false,review_required:true,
+                       condition:"equals",value:"",hold_seconds:0,cooldown_minutes:5,
+                       severity:"critical",message:"Check smoke"};
+          rules.push({...draft,id:"c_a",name:"Smoke warning",entity_id:"binary_sensor.smoke"},
+                     {...draft,id:"c_b",name:"Removed sensor",entity_id:"sensor.removed",missing:true});
           return tick();
         }""")
-        assert mode.locator("option[value='floorplan']").count() == 1
-        assert page.get_by_text("Covered by an enabled Floor Plan rule").count() == 2
-        assert page.get_by_role("switch", name="Smoke").is_disabled()
-        door = page.get_by_role("switch", name="Front door")
-        assert door.is_enabled()
-        door.click()
-        assert door.is_disabled()
+        assert page.get_by_role("switch", name="Smoke").is_enabled()
+        assert mode.locator("option[value='floorplan']").count() == 0
+        notice = page.locator(".draft-notice")
+        assert "Paused Floor Plan SMS alerts · 2" in notice.inner_text()
+        field("Search alerts").fill("no matches")
+        click("Review drafts")
+        assert field("Search alerts").input_value() == ""
+        assert mode.input_value() == "drafts" and switches.count() == 2
+        assert page.locator(".alert-toggle:disabled").count() == 2
+        assert page.locator(".rule-time:disabled").count() == 2
+        assert page.locator(".rule-edit:enabled").count() == 2
+        size("drafts")
+        writes = "calls.filter(c=>c.service==='set_alert').length"
+        count = page.evaluate(writes)
+        click("Edit Smoke warning")
+        assert field("Entity").input_value() == "binary_sensor.smoke"
+        assert field("SMS text").input_value() == "Check smoke"
+        assert delay.input_value() == "0" and cooldown.input_value() == "5"
+        target = field("State or threshold")
+        assert target.input_value() == ""
+        click("Save alert")
+        assert "Enter a state" in page.locator(".rule-error").inner_text()
+        assert page.evaluate(writes) == count
+        target.fill("on")
+        click("Save alert")
+        assert "Paused Floor Plan SMS alerts · 1" in notice.inner_text()
+        ready = page.get_by_role("switch", name="Smoke warning")
+        assert ready.is_enabled() and ready.get_attribute("aria-checked") == "false"
+        assert page.evaluate(writes) == count + 1
+        ready.click()
+        click("Enable alert")
+        assert ready.get_attribute("aria-checked") == "true"
+        click("Review drafts")
+        click("Edit Removed sensor")
+        click("Save alert")
+        assert "Choose an existing entity" in page.locator(".rule-error").inner_text()
+        assert page.evaluate(writes) == count + 2
+        click("Cancel")
+        page.evaluate("init('ro')")
+        click("Alerte")
+        assert "Alerte SMS suspendate din Planul locuinței · 1" in notice.inner_text()
+        click("Verifică ciornele")
+        assert switches.count() == 1 and switches.first.is_disabled()
+        size("drafts-ro")
+        click("Editează Removed sensor")
+        assert field("Stare sau prag").input_value() == ""
+        click("Șterge")
+        page.locator("dialog").last.get_by_role(
+            "button", name="Șterge", exact=True
+        ).click()
+        assert notice.count() == 0
+        assert field("Filtrează alertele").input_value() == "all"
+        assert page.evaluate(writes) == count + 3
+        page.evaluate("discover()")
+        click("Alerts")
         mode.select_option("discovery:climate")
         heat = page.get_by_role("switch", name="High temperature · Room")
         assert heat.get_attribute("aria-checked") == "false"

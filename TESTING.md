@@ -4,7 +4,7 @@ Run the commands below from the repository root. They use synthetic Deco respons
 
 ## Python and Home Assistant
 
-Use CPython 3.14 and Bash. The following versions reproduce the v0.1.4 development environment.
+Use CPython 3.14 and Bash. The following versions reproduce the v0.1.5 development environment.
 
 ```sh
 python3.14 -m venv .venv
@@ -16,9 +16,9 @@ HASS_PYTHON=.venv/bin/python bash runtests.sh
 
 The runner uses `python3` unless `HASS_PYTHON` selects another interpreter. It runs unit tests and then starts isolated Home Assistant Core with network connections blocked. Checks cover permissions, alerts and cancellation, mailbox actions, network monitoring, failover detection, cached readings, session recovery, blueprint validation and reload. The custom integration warning is expected.
 
-Discovery tests use synthetic entities and a simulated modem. They check identity and unit changes, missing or hidden sources, activation after a valid reading, and exclusion of sensitive content. The Core test removes the optional Floor Plan manager, discovers local suggestions, then enables an equivalent manager rule and checks that one incident submits only one message. It also checks event dismissal, grouped repairs, private history, admin permissions and saved settings across reload.
+Discovery tests use synthetic entities and a simulated modem. They check identity and unit changes, missing or hidden sources, activation after a valid reading, and exclusion of sensitive content. The Core test uses direct entity states for custom and discovered alerts. It also checks event dismissal, grouped repairs, private history, admin permissions and saved settings across reload.
 
-The discovery suite checks stale and virtual players, exclusion scopes, recovery after a long outage, duplicate identities across integrations and review persistence. A simulated upgrade covers 50 Floor Plan conditions with six active switches. The node address tests cover administrator access, cache invalidation and redaction.
+The discovery suite checks stale and virtual players, exclusion scopes, recovery after a long outage, duplicate identities across integrations and review persistence. A simulated upgrade verifies that only the six enabled selections among 50 former Floor Plan conditions become disabled custom drafts. Tests check the Repairs count, persistence across reloads, timing and history, storage failure, privacy and the separate save and enable steps. The node address tests cover administrator access, cache invalidation and redaction.
 
 The 0.1.3 regression tests change a media player’s availability while a camera exclusion is being edited. They also cover concurrent saves, missing selections, stale reviews and a newly linked source. Diagnostics tests verify that downloads leave the discovery baseline, review state and pending timers alone. They check reference stability after reload, separation across gateways, effective timing and exclusion of private content.
 
@@ -39,7 +39,7 @@ PATH="$PWD/.ui/bin:$PATH" bash testui.sh
 
 The Node check verifies the panel registration, versioned script URL and embedded blueprints. Browser tests exercise the English and Romanian panel at 320, 390 and 1280 pixels with a simulated Home Assistant connection. Landing page tests also cover 768 and 1440 pixels, returning from Overview, address visibility and the gateway fallback. Set `CHROMIUM_BIN` to an existing Chromium executable to use that browser instead.
 
-Browser tests also exercise a filter draft during background refreshes, explicit conflict resolution, missing sources and searches by diagnostic reference. The alert panel tests include a new home with all suggestions off, a manager added later, a large catalog, source filtering, editing and restoring thresholds, and confirmation before activation.
+Browser tests also exercise a filter draft during background refreshes, explicit conflict resolution, missing sources and searches by diagnostic reference. The alert panel tests include a new home with all suggestions off, disabled drafts with a bilingual review prompt, a large catalog, source filtering, editing and restoring thresholds, and confirmation before activation.
 
 To verify a manual release, pass the extracted directory containing both `custom_components/` and `blueprints/` as the first argument to each runner and to `node verify_blueprints.cjs`. These tests never submit a real SMS. They cannot establish firmware support or carrier delivery.
 

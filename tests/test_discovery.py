@@ -260,9 +260,7 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_excludes_hidden_own_restored_and_private_states(self):
         self.assertEqual(self.suggestions(), [])
-        self.add(
-            alert_rules.FLOOR, device_class="temperature", unit_of_measurement="°C"
-        )
+        self.add("sensor.aggregate_alerts", "0", alerts=[{"id": "one"}])
         self.add("vacuum.restored", "unavailable", restored=True)
         for key, setting in [
             ("self", {"platform": DOMAIN}),

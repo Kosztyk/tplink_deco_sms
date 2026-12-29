@@ -16,14 +16,30 @@ from homeassistant.exceptions import ServiceValidationError
 from custom_components.tplink_deco_sms import alert_rules as rules
 from custom_components.tplink_deco_sms import alerts, api, mesh, services
 
-OFFLINE = "vacuum.robot|unavailable"
-CRITICAL = "binary_sensor.alarm|unavailable"
+OFFLINE = "vacuum.robot"
+CRITICAL = "binary_sensor.alarm"
 CUSTOM = "c_saved"
 RECIPIENT = "+12025550144"
 
 
 def timing(seconds, minutes):
     return {"hold_seconds": seconds, "cooldown_minutes": minutes}
+
+
+def legacy_rule(i, entity_id, severity):
+    """A stored 0.1.4 selection. The old condition and ID are opaque."""
+    return {
+        "id": f"f_{i:032x}",
+        "source": "floorplan",
+        "custom": False,
+        "entity_id": entity_id,
+        "name": f"Saved alert {i}",
+        "message": f"Saved text {i}",
+        "condition": "floorplan",
+        "value": f"opaque-legacy-token-{i}",
+        "severity": severity,
+        **(timing(0, 5) if severity == "critical" else timing(15, 15)),
+    }
 
 
 class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
@@ -38,6 +54,8 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.store.async_save = AsyncMock(side_effect=self.save)
         self.enterContext(patch.object(alerts, "store_for", return_value=self.store))
         self.enterContext(patch.object(alerts, "async_track_state_change_event"))
+        self.issue = self.enterContext(patch.object(alerts.ir, "async_create_issue"))
+        self.dismiss = self.enterContext(patch.object(alerts.ir, "async_delete_issue"))
         self.enterContext(
             patch.object(alerts, "async_at_started", lambda hass, fn: fn(hass))
         )
@@ -52,30 +70,17 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         registry.async_get_entity_id.return_value = None
         registry.async_get.return_value = None
         self.enterContext(patch.object(rules.er, "async_get", return_value=registry))
-        self.definitions = [
-            {
-                "entity": key.split("|")[0],
-                "kind": "unavailable",
-                "label": name,
-                "severity": severity,
-            }
-            for key, name, severity in [
-                (OFFLINE, "Robot offline", "unavailable"),
-                (CRITICAL, "Alarm disconnected", "critical"),
-            ]
-        ]
         self.states = {
-            rules.FLOOR: SimpleNamespace(state="0", attributes={"alerts": []}),
             "sensor.demo": SimpleNamespace(state="ok", attributes={}),
-            "vacuum.robot": SimpleNamespace(state="docked", attributes={}),
-            "binary_sensor.alarm": SimpleNamespace(state="off", attributes={}),
+            OFFLINE: State(OFFLINE, "docked"),
+            CRITICAL: State(CRITICAL, "off"),
         }
         self.hass = SimpleNamespace(
             is_stopping=False,
             loop=SimpleNamespace(call_soon=Mock(), call_later=self.call_later),
             bus=Mock(),
             states=SimpleNamespace(get=self.states.get, async_all=lambda domain: []),
-            data={"floorplan_alert_manager": SimpleNamespace(rules=self.definitions)},
+            data={},
             async_create_task=self.spawn,
         )
         self.co = SimpleNamespace(
@@ -104,9 +109,25 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
             runtime_data=self.co,
             async_on_unload=Mock(),
         )
-        self.ids = {r["value"]: k for k, r in rules.floor_rules(self.hass).items()}
-        self.offline = self.ids[OFFLINE]
-        self.critical = self.ids[CRITICAL]
+        self.saved["custom"] = {}
+        for entity, name, severity, cooldown in (
+            (OFFLINE, "Robot offline", "unavailable", 15),
+            (CRITICAL, "Alarm disconnected", "critical", 5),
+        ):
+            rule = rules.custom(
+                self.hass,
+                {
+                    "entity_id": entity,
+                    "name": name,
+                    "message": name + " SMS",
+                    "severity": severity,
+                    "condition": "equals",
+                    "value": "unavailable",
+                    "cooldown_minutes": cooldown,
+                },
+            )
+            self.saved["custom"][rule["id"]] = rule
+        self.offline, self.critical = self.saved["custom"]
         await self.start()
 
     async def asyncTearDown(self):
@@ -184,21 +205,12 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
             {"id": key, "operation": "toggle", "enabled": enabled}
         )
 
-    def publish(self, key=OFFLINE, *, acknowledged=False):
-        for definition in self.definitions:
-            entity_id = definition["entity"]
-            status = "unavailable" if key == entity_id + "|unavailable" else "off"
-            self.states[entity_id] = SimpleNamespace(state=status, attributes={})
-        items = [{"id": key, "acknowledged": acknowledged}] if key else []
-        old = self.states[rules.FLOOR]
-        new = self.states[rules.FLOOR] = SimpleNamespace(
-            state=str(len(items)), attributes={"alerts": items}
-        )
-        self.engine._changed(
-            SimpleNamespace(
-                data={"entity_id": rules.FLOOR, "old_state": old, "new_state": new}
-            )
-        )
+    def publish(self, entity=OFFLINE):
+        for eid, normal in ((OFFLINE, "docked"), (CRITICAL, "off")):
+            if entity == eid:
+                self.report({"entity_id": eid}, "unavailable")
+            elif self.states[eid].state != normal:
+                self.report({"entity_id": eid}, normal)
 
     def suggestion(self, state, category):
         self.states[state.entity_id] = state
@@ -380,32 +392,36 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(key, self.engine.last)
         self.send.assert_not_called()
 
-    async def test_floor_plan_takes_over_pending_discovery_without_replay(self):
+    async def test_legacy_draft_never_suppresses_or_replays_a_discovered_alarm(self):
+        await self.engine.stop()
+        old = legacy_rule(1, "binary_sensor.smoke", "critical")
+        self.saved["enabled"] = {old["id"]: old}
+        await self.start()
         rule = self.smoke()
         key = rule["id"]
         await self.toggle(key)
         await self.edit(key, timing(15, 10))
         self.report(rule, "on")
-        self.assertIn(key, self.engine.pending)
-        self.definitions.append(
-            {"entity": rule["entity_id"], "kind": "state", "values": ["on"]}
+        ticket = self.engine.pending[key]
+        draft = next(
+            row for row in self.engine.custom.values() if row.get("review_required")
         )
-        floor = next(
-            r["id"]
-            for r in self.engine.listing()["rules"]
-            if r["source"] == "floorplan" and r["entity_id"] == rule["entity_id"]
+        with self.assertRaises(ServiceValidationError):
+            await self.toggle(draft["id"])
+        self.assertIs(self.engine.pending[key], ticket)
+        await self.engine.change({"operation": "delete", "id": draft["id"]})
+        self.dismiss.assert_called_once_with(
+            self.hass, alerts.DOMAIN, "alert_review_test"
         )
-        await self.toggle(floor)
-        self.assertNotIn(key, self.engine.pending)
-        self.assertTrue(self.row(key)["shadowed"])
-        await self.toggle(floor, False)
-        self.assertFalse(self.row(key)["shadowed"])
-        await self.advance(15)
-        self.send.assert_not_called()
-        self.report(rule, "off")
-        self.report(rule, "on")
+        self.assertIs(self.engine.pending[key], ticket)
         await self.advance(15)
         self.send.assert_called_once_with(RECIPIENT, rule["message"])
+        await self.restart()
+        self.assertEqual(set(self.engine.enabled), {key})
+        self.assertNotIn(draft["id"], self.engine.custom)
+        self.report(rule, "on")
+        await self.advance(15)
+        self.send.assert_called_once()
 
     async def test_shutdown_blocks_both_waiting_and_new_discoveries(self):
         rule = self.smoke()
@@ -439,36 +455,93 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         await self.advance(0)
         self.send.assert_called_once()
 
-    async def test_upgrade_v010_keeps_floorplan_timing_without_arming_discoveries(self):
+    async def test_legacy_selection_requires_new_condition_then_separate_opt_in(self):
         await self.engine.stop()
-        selected = rules.floor_rules(self.hass)[self.offline]
-        settings = timing(18, 7)
+        selected = legacy_rule(1, OFFLINE, "unavailable")
+        key = selected["id"]
         self.saved = {
-            "enabled": {self.offline: {**selected, **settings}},
-            "timings": {self.offline: settings},
-            "custom": {},
-            "history": [],
-            "last": {self.offline: self.now - 600},
+            "enabled": {key: selected},
+            "timings": {key: timing(18, 7)},
+            "last": {key: self.now - 600},
         }
         await self.start()
         self.assertFalse(self.smoke("on")["enabled"])
-        self.assertEqual(set(self.engine.enabled), {self.offline})
-        self.assert_timing(self.offline, 18, 7, enabled=True)
-        self.assertEqual(self.engine.last[self.offline], self.now - 600)
+        self.assertFalse(self.engine.enabled)
+        (draft,) = self.engine.custom.values()
+        new_id = draft["id"]
+        self.assert_timing(new_id, 18, 7, enabled=False)
+        self.assertEqual(self.engine.last[new_id], self.now - 600)
+        self.assertNotIn(key, self.engine.timings)
+        self.assertNotIn(key, self.engine.last)
+        self.assertNotIn(key, self.engine.sources())
+        self.publish()
+        await self.advance(18)
+        self.send.assert_not_called()
+        payload = {field: draft[field] for field in rules.FIELDS}
+        save = {"id": new_id, "operation": "save"}
+        with self.assertRaises(ServiceValidationError):
+            await self.engine.change({**save, "rule": payload})
+        with self.assertRaises(ServiceValidationError):
+            await self.edit(new_id, timing(1, 1))
+        with self.assertRaises(ServiceValidationError):
+            await self.toggle(new_id)
+        with self.assertRaises(ServiceValidationError):
+            await self.toggle(key)
+        self.assertTrue(self.row(new_id)["review_required"])
+        self.assert_timing(new_id, 18, 7, enabled=False)
+        self.assertFalse(self.engine.pending)
+        payload["value"] = "unavailable"
+        await self.engine.change({**save, "rule": payload})
+        self.assertFalse(self.row(new_id).get("review_required"))
+        self.assert_timing(new_id, 18, 7, enabled=False)
+        await self.toggle(new_id)
+        await self.restart()
+        self.assert_timing(new_id, 18, 7, enabled=True)
+        self.publish()
+        await self.advance(60)
+        self.send.assert_not_called()
+        self.publish(None)
         self.publish()
         await self.advance(17)
         self.send.assert_not_called()
         await self.advance(1)
         self.send.assert_called_once_with(RECIPIENT, selected["message"])
 
+    async def test_failed_migration_can_retry_without_arming_or_duplicating_a_draft(
+        self,
+    ):
+        await self.engine.stop()
+        old = legacy_rule(3, CRITICAL, "critical")
+        self.saved = {"enabled": {old["id"]: old}}
+        self.store.async_save.side_effect = OSError("Storage unavailable")
+        with self.assertRaises(OSError):
+            await self.start()
+        self.assertEqual(self.saved, {"enabled": {old["id"]: old}})
+        self.assertFalse(self.engine.by_entity)
+        self.assertFalse(self.engine.enabled)
+        self.issue.assert_not_called()
+        self.engine.detach()
+        self.store.async_save.side_effect = self.save
+        await self.start()
+        (draft,) = self.saved["custom"].values()
+        self.assertFalse(self.saved["enabled"])
+        self.assertTrue(draft["review_required"])
+        self.assertEqual(draft["message"], old["message"])
+        self.issue.assert_called_once()
+        await self.restart()
+        self.assertEqual(self.engine.custom, {draft["id"]: draft})
+        self.assertFalse(self.engine.enabled)
+        self.publish(CRITICAL)
+        await self.advance(0)
+        self.send.assert_not_called()
+
     async def test_upgrade_migrates_armed_b15_rules_but_keeps_custom_timing_and_history(
         self,
     ):
         await self.engine.stop()
-        armed = rules.floor_rules(self.hass)
-        for rule in armed.values():
-            rule["hold_seconds"] = 120
-            rule["description"] += " · 120 s"
+        old = legacy_rule(1, OFFLINE, "unavailable")
+        old["hold_seconds"] = 120
+        old["description"] = "Legacy description"
         custom = rules.custom(
             self.hass,
             {
@@ -484,44 +557,47 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         )
         history = [{"status": "sent", "source": "alert", "time": self.now - 2000}]
         self.saved = {
-            "enabled": {**armed, CUSTOM: custom},
+            "enabled": {old["id"]: old, CUSTOM: custom},
             "custom": {CUSTOM: custom},
             "history": history,
-            "last": {self.offline: self.now - 2000},
+            "last": {old["id"]: self.now - 2000},
         }
         await self.start()
-        self.assert_timing(self.offline, 15, 15, enabled=True)
-        self.assert_timing(self.critical, 0, 5, enabled=True)
+        (draft_id,) = set(self.engine.custom) - {CUSTOM}
+        self.assert_timing(draft_id, 120, 15, enabled=False)
         self.assert_timing(CUSTOM, 120, 23, enabled=True)
         self.assertEqual(self.engine.history, history)
-        self.assertEqual(self.engine.last[self.offline], self.now - 2000)
-        self.assertNotIn("120 s", self.row(self.offline)["description"])
+        self.assertEqual(self.engine.last[draft_id], self.now - 2000)
+        self.assertNotIn("Legacy description", json.dumps(self.row(draft_id)))
         await self.edit(CUSTOM, timing(19, 31))
         await self.restart()
         self.assert_timing(CUSTOM, 19, 31, enabled=True)
-        self.assert_timing(self.offline, 15, 15, enabled=True)
+        self.assert_timing(draft_id, 120, 15, enabled=False)
+        self.assertEqual(set(self.engine.enabled), {CUSTOM})
+        self.assertTrue(self.row(draft_id)["review_required"])
         self.send.assert_not_called()
 
     async def test_rule_settings_survive_toggle_restart_and_reset(self):
-        self.assert_timing(self.offline, 15, 15, enabled=False)
+        key = "d_node_testnode"
+        self.assert_timing(key, 15, 15, enabled=False)
         self.assert_timing(self.critical, 0, 5, enabled=False)
-        await self.edit(self.offline, timing(0, 1))
-        self.assertTrue(self.row(self.offline)["timing_overridden"])
+        await self.edit(key, timing(0, 1))
+        self.assertTrue(self.row(key)["timing_overridden"])
         await self.restart()
-        self.assert_timing(self.offline, 0, 1, enabled=False)
-        await self.toggle(self.offline)
-        await self.edit(self.offline, timing(86400, 1440))
+        self.assert_timing(key, 0, 1, enabled=False)
+        await self.toggle(key)
+        await self.edit(key, timing(86400, 1440))
         await self.restart()
-        self.assert_timing(self.offline, 86400, 1440, enabled=True)
+        self.assert_timing(key, 86400, 1440, enabled=True)
         self.assert_timing(self.critical, 0, 5, enabled=False)
-        await self.toggle(self.offline, False)
+        await self.toggle(key, False)
         await self.restart()
-        self.assert_timing(self.offline, 86400, 1440, enabled=False)
-        await self.toggle(self.offline)
-        await self.edit(self.offline, {})
+        self.assert_timing(key, 86400, 1440, enabled=False)
+        await self.toggle(key)
+        await self.edit(key, {})
         await self.restart()
-        self.assert_timing(self.offline, 15, 15, enabled=True)
-        self.assertFalse(self.row(self.offline)["timing_overridden"])
+        self.assert_timing(key, 15, 15, enabled=True)
+        self.assertFalse(self.row(key)["timing_overridden"])
         self.send.assert_not_called()
 
     async def test_missing_custom_hold_uses_severity_and_raw_offline_state(self):
@@ -597,31 +673,59 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.row(self.offline)["pending"], pending)
         self.send.assert_not_called()
 
-    async def test_upgrade_50_floor_plan_rules_with_six_enabled(self):
-        self.definitions[:] = [
-            {
-                "entity": f"binary_sensor.example_{i}",
-                "kind": "on" if i < 33 else "unavailable",
-                "severity": "critical"
-                if i < 23
-                else "warning"
-                if i < 33
-                else "unavailable",
-            }
-            for i in range(50)
-        ]
-        for definition in self.definitions:
-            self.states[definition["entity"]] = SimpleNamespace(
-                state="off", attributes={}
-            )
-        floor = list(rules.floor_rules(self.hass).values())
-        self.assertEqual(len(floor), 50)
-        for row in floor[:5] + [floor[33]]:
-            await self.toggle(row["id"])
+    async def test_upgrade_converts_only_six_saved_selections_out_of_fifty_to_drafts(
+        self,
+    ):
         await self.engine.stop()
-        self.saved.pop("catalog", None)
-        self.saved.pop("diagnostic_key", None)
+        # The old integration persisted only enabled copies, never the whole
+        # catalogue. Populate the HA states independently of those selections.
+        selected = {}
+        for i in range(50):
+            eid = f"binary_sensor.example_{i}"
+            self.states[eid] = State(eid, "off")
+            if i < 5 or i == 33:
+                row = legacy_rule(i, eid, "critical" if i < 5 else "unavailable")
+                selected[row["id"]] = row
+        self.saved = {"enabled": selected}
         await self.start()
+        self.assertFalse(self.engine.enabled)
+        self.assertEqual(len(self.engine.custom), 6)
+        self.assertEqual(
+            self.issue.call_args.kwargs["translation_placeholders"], {"count": "6"}
+        )
+        drafts = deepcopy(self.engine.custom)
+        self.assertEqual(
+            {r["entity_id"] for r in drafts.values()},
+            {r["entity_id"] for r in selected.values()},
+        )
+        for key, draft in drafts.items():
+            previous = next(
+                r for r in selected.values() if r["entity_id"] == draft["entity_id"]
+            )
+            self.assertRegex(key, r"^c_[a-f0-9]{32}$")
+            self.assertEqual(draft["id"], key)
+            self.assertEqual(draft["source"], "custom")
+            self.assertTrue(draft["custom"])
+            self.assertTrue(draft["review_required"])
+            self.assertEqual((draft["condition"], draft["value"]), ("equals", ""))
+            for field in (
+                "name",
+                "message",
+                "severity",
+                "hold_seconds",
+                "cooldown_minutes",
+            ):
+                self.assertEqual(draft[field], previous[field])
+            self.assertFalse(self.row(key)["enabled"])
+            with self.assertRaises(ServiceValidationError):
+                await self.toggle(key)
+            self.report(
+                draft, "on" if draft["severity"] == "critical" else "unavailable"
+            )
+        self.assertFalse(self.engine.pending)
+        self.assertFalse(self.engine.counts()["enabled_alerts"])
+        self.assertNotIn("opaque-legacy-token", json.dumps(self.engine.snapshot()))
+        await self.advance(30)
         safety = self.smoke()
         catalog = self.engine.listing()["discovery"]
         await self.engine.change(
@@ -636,17 +740,15 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
             }
         )
         await self.restart()
-        self.assertEqual(len(self.engine.enabled), 6)
-        for i, row in enumerate(floor):
-            self.assert_timing(
-                row["id"],
-                15 if i >= 33 else 0,
-                5 if i < 23 else 15,
-                enabled=i < 5 or i == 33,
-            )
+        self.assertFalse(self.engine.enabled)
+        self.assertEqual(self.engine.custom, drafts)
+        self.assertNotIn("opaque-legacy-token", json.dumps(self.saved))
+        self.assertFalse(
+            any(row["source"] == "floorplan" for row in self.engine.listing()["rules"])
+        )
         self.send.assert_not_called()
 
-    async def test_filters_preserve_armed_discoveries_and_floor_plan_countdowns(self):
+    async def test_filters_preserve_armed_discoveries_and_custom_countdowns(self):
         safety = self.smoke()
         await self.toggle(safety["id"])
         await self.edit(safety["id"], timing(10, 20))
@@ -848,26 +950,19 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         await self.advance(0)
         self.assertEqual(self.send.call_count, 2)
 
-    async def test_recovery_or_acknowledgement_cancels_and_next_activation_can_send(
-        self,
-    ):
+    async def test_recovery_cancels_and_next_activation_can_send(self):
         await self.toggle(self.offline)
-        for reason in ("recovered", "acknowledged"):
-            self.publish()
-            await self.advance(14)
-            if reason == "recovered":
-                self.publish(None)
-            else:
-                self.publish(acknowledged=True)
-            await self.advance(2)
-            self.assertIsNone(self.row(self.offline)["pending"])
-            self.assertNotIn(self.offline, self.engine.last)
-            self.send.assert_not_called()
-            row = self.engine.history[0]
-            self.assertEqual((row["status"], row["reason"]), ("cancelled", reason))
-            self.assertEqual(row["triggered_at"], self.now - 16)
-            self.assertIsNone(row.get("submitted_at"))
-            self.publish(None)
+        self.publish()
+        await self.advance(14)
+        self.publish(None)
+        await self.advance(2)
+        self.assertIsNone(self.row(self.offline)["pending"])
+        self.assertNotIn(self.offline, self.engine.last)
+        self.send.assert_not_called()
+        row = self.engine.history[0]
+        self.assertEqual((row["status"], row["reason"]), ("cancelled", "recovered"))
+        self.assertEqual(row["triggered_at"], self.now - 16)
+        self.assertIsNone(row.get("submitted_at"))
         self.publish()
         await self.advance(15)
         self.send.assert_called_once()
@@ -908,22 +1003,32 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         await self.advance(3)
         self.send.assert_called_once()
 
-    async def test_entity_recovery_vetoes_a_still_active_popup(self):
+    async def test_removed_source_cancels_without_treating_reload_as_a_new_incident(
+        self,
+    ):
         await self.toggle(self.offline)
         self.publish()
         await self.advance(9)
-        entity = "vacuum.robot"
-        old = self.states[entity]
-        new = self.states[entity] = SimpleNamespace(state="docked", attributes={})
+        old = self.states.pop(OFFLINE)
         self.engine._changed(
             SimpleNamespace(
-                data={"entity_id": entity, "old_state": old, "new_state": new}
+                data={"entity_id": OFFLINE, "old_state": old, "new_state": None}
             )
         )
-        await self.advance(6)
-        self.send.assert_not_called()
         self.assertIsNone(self.row(self.offline)["pending"])
-        self.assertEqual(self.engine.history[0]["reason"], "recovered")
+        self.assertEqual(self.engine.history[0]["reason"], "unavailable")
+        self.states[OFFLINE] = State(OFFLINE, "unavailable")
+        self.engine._changed(
+            SimpleNamespace(
+                data={
+                    "entity_id": OFFLINE,
+                    "old_state": None,
+                    "new_state": self.states[OFFLINE],
+                }
+            )
+        )
+        await self.advance(15)
+        self.send.assert_not_called()
 
     async def test_recovery_after_reservation_does_not_replace_modem_result(self):
         await self.toggle(self.offline)
@@ -1104,18 +1209,18 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["status"], row["reason"]), ("cancelled", "expired"))
         self.assertNotIn("submitted_at", row)
 
-    async def test_queue_recheck_acknowledged_even_without_an_event_callback(self):
+    async def test_queue_recheck_recovery_even_without_an_event_callback(self):
         await self.toggle(self.offline)
         self.publish()
 
-        def acknowledged():
-            self.states[rules.FLOOR].attributes["alerts"][0]["acknowledged"] = True
+        def recovery():
+            self.states[OFFLINE] = State(OFFLINE, "docked")
 
-        self.before_reserve = acknowledged
+        self.before_reserve = recovery
         await self.advance(15)
         self.assertNotIn(self.offline, self.engine.last)
         (row,) = self.engine.history
-        self.assertEqual((row["status"], row["reason"]), ("cancelled", "acknowledged"))
+        self.assertEqual((row["status"], row["reason"]), ("cancelled", "recovered"))
         self.send.assert_not_called()
         self.co.record_result.assert_not_called()
 

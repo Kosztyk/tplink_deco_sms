@@ -10,7 +10,10 @@ See which Deco each device uses, how much traffic it generates, and whether your
 
 Home Assistant talks directly to your Deco on the local network. **You can leave SMS sending off** and still use network sensors, presence tracking, connection events, history and router diagnostics.
 
-**Automatic alert discovery** finds supported devices in your own Home Assistant installation. Open [Alerts](#automatic-alert-discovery) to set up a leak warning, a low battery reminder or a device offline message. No dashboard or Floor Plan setup is required.
+**Automatic alert discovery** finds supported devices in your own Home Assistant installation. Open [Alerts](#automatic-alert-discovery) to set up a leak warning, a low battery reminder or a device offline message. No dashboard setup is required.
+
+> [!IMPORTANT]
+> **Upgrading from v0.1.4 or earlier with Floor Plan SMS alerts?** Version 0.1.5 removes the Floor Plan alert source. Its previously enabled SMS rules become **disabled custom drafts**. They cannot send messages until you [review and re-enable them](custom_components/tplink_deco_sms/README.md#review-previous-floor-plan-alerts). Make sure you have another way to receive important warnings before updating.
 
 [![Validation](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml/badge.svg)](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-146b68)](LICENSE)
@@ -129,9 +132,9 @@ Use **Alerts → Discovery filters** to narrow the list.
 
 If a speaker goes offline while you’re choosing a camera to exclude, you can still save the camera exclusion. Automatic updates keep your selections and search in the open dialog. If another administrator changes the saved filters, choose **Review changes**, check the combined selections and save.
 
-**Verify individual alerts** from **Settings → Devices & services → TP-Link Deco SMS → ⋮ → Download diagnostics** on the gateway entry. Find `data.alerts` for Floor Plan totals, discovery counts and individual rule settings. To match a rule, open its delay and cooldown in **Alerts**, then look up its diagnostic reference in the download. [Interpreting alert diagnostics](custom_components/tplink_deco_sms/README.md#verify-alerts-with-diagnostics) explains the fields and privacy limits.
+**Verify individual alerts** from **Settings → Devices & services → TP-Link Deco SMS → ⋮ → Download diagnostics** on the gateway entry. Find `data.alerts` for draft, enabled and discovery counts and individual rule settings. To match a rule, open its delay and cooldown in **Alerts**, then look up its diagnostic reference in the download. [Interpreting alert diagnostics](custom_components/tplink_deco_sms/README.md#verify-alerts-with-diagnostics) explains the fields and privacy limits.
 
-Enabled suggestions and rules with saved edits or timing overrides stay visible. Filters leave Floor Plan, network and custom rules alone. [Review new devices and filter suggestions](custom_components/tplink_deco_sms/README.md#review-new-devices) for details.
+Enabled suggestions and rules with saved edits or timing overrides stay visible. Filters leave network and custom rules alone. [Review new devices and filter suggestions](custom_components/tplink_deco_sms/README.md#review-new-devices) for details.
 
 | Group | Examples |
 | --- | --- |
@@ -145,13 +148,11 @@ For example, find a leak detector by name, review the SMS and enable that rule. 
 
 Use **Edit** to change the severity, fixed SMS text, delay, cooldown or numeric threshold. Review and re-enable the rule after saving its content. A timing-only change keeps its switch position. If a device exposes an unusual state, create a custom rule for it.
 
-### Floor Plan, network and custom rules
-
-Floorplan Alert Manager remains optional. Existing rules use the manager's definitions, acknowledgements and recovery signals. Equivalent suggestions are hidden when possible. If an enabled Floor Plan rule covers an already configured discovery rule for the same entity and condition, the manager takes priority. Separate automations, custom rules and different thresholds can still send their own messages.
+### Network and custom rules
 
 Choose rules individually in **Alerts**. Each has its own switch, delay and cooldown. Built-in rules can warn about a lost or restored wired connection, LTE failover, SIM problems, 80% or 95% data usage, sustained high CPU or RAM, an offline node, a satellite switching to wireless backhaul, an open guest network, a firmware update or a client connection change.
 
-Add up to **200 custom rules per gateway** for Home Assistant entity states or numeric thresholds. Optional sources include Floorplan Alert Manager, compatible TrueNAS counters and selected automation runs. The [three optional blueprints](custom_components/tplink_deco_sms/ALERT-BLUEPRINTS.md) cover entity changes, persistent notifications and incoming SMS.
+Add up to **200 custom rules per gateway** for Home Assistant entity states or numeric thresholds. Other sources include compatible TrueNAS counters and selected automation runs. Avoid configuring the same incident in multiple rules or external automations. The [three optional blueprints](custom_components/tplink_deco_sms/ALERT-BLUEPRINTS.md) cover entity changes, persistent notifications and incoming SMS.
 
 **Detection and delivery are separate.** Built-in offline alerts default to 15 seconds after detection. Critical alerts, including the built-in critical monitored-client offline rule, default to zero. A monitored client must first be absent for at least two complete polls and the configured grace period (180 seconds by default). A condition that clears during the countdown cancels the pending message.
 
@@ -188,9 +189,11 @@ For outgoing messages, enable sending and set a default recipient for alerts. Th
 4. To fill gaps in traffic or CPU and RAM, optionally enable **Local web readings** under **Configure**. Prefer HTTPS and verify the certificate. For a satellite, select it separately after the first complete mesh poll. Web logins may interrupt another administrator.
 5. For optional SMS alerts, set the recipient under **Configure**, enable sending and choose your rules in **Alerts**. Keep external SMS automations off unless you need them.
 
-## Upgrading from v0.1.3 or earlier
+## Upgrading from v0.1.4 or earlier
 
-Make a backup, keep your config entry and replace only the integration folder. Restart Home Assistant Core and refresh the browser or Companion app. Your saved exclusions, reviewed devices, Floor Plan switches, timing overrides, custom rules, cooldowns and history stay in place. Reopen any filter dialog left open during the upgrade. No dashboard edits or rule imports are needed. Pending countdowns are cancelled on restart.
+Make a backup, keep your config entry and replace only the integration folder. Restart Home Assistant Core and refresh the browser or Companion app. Your saved exclusions, reviewed devices, independent custom rules and history stay in place. Reopen any filter dialog left open during the upgrade. Pending countdowns are cancelled on restart.
+
+**Former Floor Plan users** should open **Deco SMS → Open overview → Alerts → Review drafts**. The manager does not publish its rule list. Deco SMS now uses the saved entity, message, severity and timing from each previously enabled selection to prepare a draft. Set a direct entity condition, save and explicitly enable the rule, or use an equivalent discovered alert and delete the draft. Dashboard acknowledgements no longer control SMS delivery. Previously disabled manager rules are no longer listed.
 
 The existing devices, recipient, permissions and saved rules stay with your entry. Earlier built-in defaults migrate automatically. Review any missing sources, especially rules tied to entities from a separate Deco integration. That integration's entities and automations do not migrate automatically.
 
