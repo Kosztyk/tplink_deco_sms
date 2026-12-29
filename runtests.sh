@@ -13,6 +13,7 @@ if [[ ! -f "$base/custom_components/tplink_deco_sms/manifest.json" ]]; then
 fi
 
 export PYTHONDONTWRITEBYTECODE=1
+"$python" scripts/test_package_timestamp.py
 tests=()
 for f in tests/test_*.py; do
     case "$f" in

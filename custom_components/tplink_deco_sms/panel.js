@@ -1,6 +1,6 @@
 /* TP-Link Deco SMS. Private data lives only in this connected panel. */
 (() => {
-  const TAG = "tplink-deco-sms-panel-v015";
+  const TAG = "tplink-deco-sms-panel-v018";
   if (customElements.get(TAG)) return;
   const settingsPath = "/config/integrations/integration/tplink_deco_sms";
   const blueprints = {
@@ -2014,9 +2014,12 @@
       .alerts-ui .alert-row .source-label{font-size:12px}
       .alerts-ui .alert-row .condition-now + .condition-now{margin-inline-start:6px}
       .alerts-ui .rule-explain{font-size:13px;line-height:1.45}
-      .alerts-ui .draft-notice{margin:12px 0;padding:14px;border:1px solid var(--line);border-inline-start:4px solid var(--bad);border-radius:12px;background:var(--wash);overflow-wrap:anywhere}
-      .alerts-ui .draft-notice p{margin:6px 0 10px;font-size:14px;line-height:1.45}
-      .alerts-ui .draft-notice button{margin:0;font-size:14px}
+      .alerts-ui :is(.draft-notice,.entity-alerts-notice){margin:12px 0;padding:14px;border:1px solid var(--line);border-inline-start:4px solid var(--bad);border-radius:12px;background:var(--wash);overflow-wrap:anywhere}
+      .alerts-ui :is(.draft-notice,.entity-alerts-notice) p{margin:6px 0 10px;font-size:14px;line-height:1.45}
+      .alerts-ui :is(.draft-notice,.entity-alerts-notice) button{margin:0;font-size:14px}
+      .alerts-ui .entity-alerts-notice button+button{margin-inline-start:4px}
+      .alerts-ui .entity-alerts-notice.ready{border-inline-start-color:var(--teal)}
+      .alerts-ui button.find-entity-alert{grid-column:1/-1;justify-self:start;margin:4px 0;font-size:13px}
       .alerts-ui .discovery-info{padding:12px 14px;border-radius:12px;background:var(--wash);display:grid;gap:9px}
       .alerts-ui .discovery-info b{font-size:15px}
       .alerts-ui .discovery-info .actions{gap:7px;justify-content:start}
@@ -2801,7 +2804,17 @@
         system: tr("Home Assistant system", "Sistem Home Assistant"),
       };
     }
-    alertRuleRow(rule, ui, categories, byDevice = false) {
+    alertBlockReason(rule) {
+      const tr = this.tr.bind(this);
+      if (rule.review_required)
+        return tr("Edit and save this draft first", "Editează și salvează mai întâi ciorna");
+      if (rule.missing || (rule.source === "entity" && rule.source_missing))
+        return tr("Source missing", "Sursă lipsă");
+      if (rule.shadowed)
+        return tr("Covered by an enabled entity alert", "Acoperită de o alertă de entitate activată");
+      return "";
+    }
+    alertRuleRow(rule, ui, categories, byDevice, findEntityAlert) {
       const tr = this.tr.bind(this),
         title = this.alertName(rule),
         row = el("div", "alert-row"),
@@ -2815,21 +2828,31 @@
           [category, rule.integration, byDevice && this.alertLevel(rule.severity),
             rule.overridden && tr("Edited", "Modificată")].filter(Boolean).join(" · ")));
       }
+      const entityAlert = rule.source === "entity";
+      const blocked = this.alertBlockReason(rule);
+      if (entityAlert) {
+        const type = rule.pending_binding ? tr("Saved selection", "Selecție salvată")
+          : rule.entity_id?.startsWith("alert.") ? tr("Home Assistant alert", "Alertă Home Assistant")
+          : rule.entity_id?.startsWith("binary_sensor.") ? tr("Binary sensor", "Senzor binar")
+          : tr("Entity alert", "Alertă de entitate");
+        label.append(el("small", "source-label", type));
+      }
       label.append(summary, el("small", "", this.alertCondition(rule)));
       if (rule.review_required)
         label.append(el("small", "source-missing", tr(
-          "Draft · Edit to set the condition or delete this alert.",
-          "Ciornă · Editează alerta pentru a seta condiția sau pentru a o șterge.",
+          "Draft · SMS disabled. Review this alert before enabling it.",
+          "Ciornă · SMS dezactivat. Verifică alerta înainte de activare.",
         )));
-      if (rule.waiting && !rule.missing)
+      if (blocked && !rule.review_required)
+        label.append(el("small", rule.shadowed ? "source-label" : "source-missing", blocked));
+      else if (rule.waiting)
         label.append(el("small","source-label",tr("Waiting for a confirmed reading","Se așteaptă o citire confirmată")));
-      if (rule.missing === true)
-        label.append(el("small", "source-missing", tr("Source missing", "Sursă lipsă")));
-      if (rule.active === true)
-        label.append(el("span", "condition-now", tr("Active", "În curs")));
+      if ((rule.active === true || rule.acknowledged === true) && !blocked)
+        label.append(el("span", "condition-now", rule.acknowledged === true
+          ? tr("Acknowledged", "Confirmată") : tr("Active", "În curs")));
       const controls = el("div", "rule-controls");
       row.append(label, controls);
-      if (discovered || rule.custom) {
+      if (discovered || (rule.custom && !entityAlert)) {
         const edit = this.act(tr("Edit", "Editează"), () => this.editAlert(ui, rule), "rule-edit");
         edit.setAttribute("aria-label", tr("Edit ", "Editează ") + title);
         edit.dataset.key = rule.id;
@@ -2844,11 +2867,9 @@
       toggle.title = rule.enabled
         ? tr("Disable alert", "Dezactivează alerta")
         : tr("Enable alert", "Activează alerta");
-      if (rule.review_required || (rule.missing && !rule.enabled)) {
+      if (rule.review_required || (blocked && !rule.enabled)) {
         toggle.disabled = true;
-        toggle.title = rule.review_required
-          ? tr("Edit and save this draft first", "Editează și salvează mai întâi ciorna")
-          : tr("Source missing", "Sursă lipsă");
+        toggle.title = blocked;
       }
       controls.append(toggle);
       const timing = this.act(this.timingLabel(rule), () => this.editTiming(ui, rule), "rule-time", "timer-outline");
@@ -2856,10 +2877,39 @@
       timing.dataset.key = rule.id;
       timing.setAttribute("aria-label", tr("Timing for ", "Temporizare pentru ") + title + " · " + this.timingLabel(rule));
       timing.title = tr("Edit delay and cooldown", "Modifică întârzierea și pauza");
-      timing.disabled = rule.review_required === true || (rule.missing === true && !rule.custom);
-      if (rule.review_required) timing.title = toggle.title;
+      timing.disabled = (entityAlert && !!blocked) || rule.review_required === true || (rule.missing === true && !rule.custom);
+      if (timing.disabled) timing.title = blocked;
       row.append(timing);
+      if (rule.review_required && findEntityAlert) {
+        const find = this.act(tr("Find related alerts", "Caută alertele asociate"),
+          () => findEntityAlert(rule.entity_id), "find-entity-alert");
+        find.dataset.key = rule.id;
+        row.append(find);
+      }
       return row;
+    }
+    entityAlertsNotice(counts, select) {
+      const tr = this.tr.bind(this);
+      const {rules = 0, native = 0, binary = 0, enabled = 0, missing = 0} = counts || {};
+      if (!rules && !enabled && !missing) return null;
+      const box = el("div", "entity-alerts-notice");
+      box.setAttribute("role", "note");
+      box.classList.toggle("ready", !missing);
+      box.append(
+        el("b", "", tr("Entity alerts", "Alerte de entitate") + " · " + rules),
+        el("p", "", tr(
+          "Home Assistant alerts (" + native + ") · Binary sensors (" + binary + ") · SMS enabled (" + enabled + ")",
+          "Alerte Home Assistant (" + native + ") · Senzori binari (" + binary + ") · SMS activat (" + enabled + ")",
+        )),
+      );
+      if (missing) box.append(el("p", "source-missing", tr(
+        "SMS paused (" + missing + "). These saved alerts cannot send until their sources are available.",
+        "SMS suspendat (" + missing + "). Aceste alerte salvate nu pot trimite SMS-uri până când sursele redevin disponibile.",
+      )));
+      box.append(this.act(tr("View entity alerts", "Vezi alertele de entitate"), () => select("entity")));
+      if (missing) box.append(this.act(tr("Review paused alerts", "Verifică alertele suspendate"),
+        () => select("entity:paused")));
+      return box;
     }
     alertRules(ui, rules) {
       const tr = this.tr.bind(this),
@@ -2912,6 +2962,9 @@
       search.value = ui.search || "";
       mode.setAttribute("aria-label", tr("Filter alerts", "Filtrează alertele"));
       const discovered = rules.filter((r) => r.source === "discovery");
+      const available = new Set(rules.filter(r => r.source === "entity" &&
+        !r.missing && !r.source_missing && r.source_entity_id).map(r => r.source_entity_id));
+      const findEntityAlert = entityId => select("entity", entityId);
       const catalog = ui.data.discovery;
       const devices = new Map((catalog?.devices || []).map(device => [device.id, device]));
       const added = catalog?.devices.filter(device => device.new).length;
@@ -2942,7 +2995,10 @@
         ["missing", tr("Source missing", "Sursă lipsă")],
       ]) mode.add(new Option(caption, key));
       if (drafts) mode.add(new Option(tr("Drafts to review", "Ciorne de verificat"), "drafts"));
+      if (ui.data.entity_alerts?.missing)
+        mode.add(new Option(tr("Paused entity alerts", "Alerte de entitate suspendate"), "entity:paused"));
       for (const [key, caption] of [
+        ["entity", tr("Entity alerts", "Alerte de entitate")],
         ["network", tr("Deco network", "Rețea Deco")],
         ["server", "TrueNAS"],
         ["reminder", tr("Reminders", "Mementouri")],
@@ -2973,17 +3029,20 @@
         ui.folded ??= new Set();
         ui.mode = mode.value;
         ui.search = search.value;
+        if (ui.mode !== "entity" || ui.search !== ui.matchSource) ui.matchSource = "";
         const needle = ui.search.trim().toLocaleLowerCase();
         const byDevice = catalog && ["discovery", "new", "linked"].includes(mode.value);
         review.hidden = mode.value !== "new" || !!needle;
         list.replaceChildren();
         const matches = rules.filter(
           (r) =>
+            (!ui.matchSource || r.source_entity_id === ui.matchSource) &&
             (mode.value === "all" ||
               (mode.value === "manual" && r.custom) ||
               (mode.value === "drafts" && r.review_required) ||
               (mode.value === "active" && r.active) ||
-              (mode.value === "missing" && r.missing) ||
+              (mode.value === "missing" && (r.missing || (r.source === "entity" && r.source_missing))) ||
+              (mode.value === "entity:paused" && r.source === "entity" && r.enabled && (r.missing || r.source_missing)) ||
               mode.value === r.source ||
               (mode.value === "new" && devices.get(r.device_key)?.new) ||
               (mode.value === "linked" && linked(devices.get(r.device_key))) ||
@@ -2993,6 +3052,7 @@
             (!needle ||
               [
                 r.entity_id,
+                r.source_entity_id,
                 r.diagnostic_ref,
                 r.name,
                 r.integration,
@@ -3074,7 +3134,11 @@
           const batch = 120;
           const appendRows = (limit) => {
             const end = Math.min(rows.length, limit);
-            while (shown < end) group.append(this.alertRuleRow(rows[shown++], ui, categories, byDevice));
+            while (shown < end) {
+              const rule = rows[shown++];
+              const canFind = rule.review_required && available.has(rule.entity_id);
+              group.append(this.alertRuleRow(rule, ui, categories, byDevice, canFind ? findEntityAlert : null));
+            }
             if (shown >= rows.length) return;
             const left = rows.length - shown;
             const more = this.act(tr(
@@ -3111,21 +3175,26 @@
       };
       search.oninput = mode.onchange = render;
       filter.append(search, mode);
-      const select = key => {
-        search.value = "";
+      const select = (key, entityId = "") => {
+        ui.focusSaved = false;
+        ui.matchSource = entityId;
+        search.value = entityId;
         mode.value = key;
         render();
+        ui.focusSaved = Boolean(entityId);
         mode.focus();
       };
       tile.append(title);
+      const entityNotice = this.entityAlertsNotice(ui.data.entity_alerts, select);
+      if (entityNotice) tile.append(entityNotice);
       if (drafts) {
         const notice = el("div", "draft-notice");
         notice.setAttribute("role", "note");
         notice.append(
-          el("b", "", tr("Paused Floor Plan SMS alerts", "Alerte SMS suspendate din Planul locuinței") + " · " + drafts),
+          el("b", "", tr("Disabled SMS drafts", "Ciorne SMS dezactivate") + " · " + drafts),
           el("p", "", tr(
-            "Floor Plan triggers are no longer supported. These alerts were saved as custom drafts and cannot send SMS. Check each entity, set its state or threshold, save the alert, then enable it. Delete a draft if you already use an equivalent alert.",
-            "Condițiile din Planul locuinței nu mai sunt acceptate. Aceste alerte au fost salvate ca ciorne personalizate și nu pot trimite SMS-uri. Verifică fiecare entitate, setează starea sau pragul, salvează alerta și apoi activeaz-o. Șterge ciorna dacă ai deja o alertă echivalentă.",
+            "Version 0.1.5 saved these drafts without their original conditions. Compare related alerts or edit and save a custom condition. Check the timing, then enable only one rule for each alert.",
+            "Versiunea 0.1.5 a salvat aceste ciorne fără condițiile inițiale. Compară alertele asociate sau editează și salvează o condiție personalizată. Verifică temporizarea, apoi activează o singură regulă pentru fiecare alertă.",
           )),
           this.act(tr("Review drafts", "Verifică ciornele"), () => select("drafts"), "primary"),
         );
@@ -3615,7 +3684,15 @@
         return rule.entity_id + (rule.condition === "above" ? " > " : " < ") +
           rule.value + (rule.unit ? " " + rule.unit : "");
       }
-      if (rule.description) return (this.ro && rule.description_ro) || rule.description;
+      const description = (this.ro && rule.description_ro) || rule.description;
+      if (rule.source === "entity") {
+        if (rule.pending_binding)
+          return rule.entity_id + " · " + this.tr("Waiting for a matching alert entity", "Se așteaptă o entitate de alertă corespunzătoare");
+        if (!description || description === rule.entity_id)
+          return rule.entity_id + " · " + this.tr("State is on", "Starea este on");
+        return description.includes(rule.entity_id) ? description : rule.entity_id + " · " + description;
+      }
+      if (description) return description;
       const condition = { equals: "=", below: "<", above: ">" }[rule.condition] || "=";
       const entity = this.hass.states[rule.entity_id];
       const source = entity?.attributes?.friendly_name || rule.entity_id;
@@ -3630,7 +3707,7 @@
           ...(!rule.enabled && rule.preview ? { preview: rule.preview } : {}),
         });
       if (rule.enabled) return change();
-      if (rule.missing) return;
+      if (this.alertBlockReason(rule)) return;
       const title = tr("Enable alert", "Activează alerta");
       const note = tr(
         "Future matches can send a billable SMS to your default recipient.",
@@ -3716,7 +3793,7 @@
           ui.mode = saved ? "discovery:" + saved.category : "all";
           ui.search = saved?.entity_id || "";
           ui.focusSaved = Boolean(ui.search);
-          canEnable = saved && !saved.review_required && !saved.missing;
+          canEnable = saved && !this.alertBlockReason(saved);
         }
         ui.reviewError = null;
         if (params.operation === "review") ui.mode = "discovery";
@@ -3863,6 +3940,7 @@
           }
           if (
             !ui.partial && !ui.waitForReview && JSON.stringify(next.discovery) === JSON.stringify(previous.discovery) &&
+            JSON.stringify(next.entity_alerts) === JSON.stringify(previous.entity_alerts) &&
             JSON.stringify(next.rules) === JSON.stringify(previous.rules) &&
             JSON.stringify(next.history) === JSON.stringify(previous.history)
           )
@@ -3901,6 +3979,7 @@
             root.querySelector(".filter select")?.focus({ preventScroll: true });
           } else if (key) {
             const buttons = focused.classList.contains("rule-time") ? [...root.querySelectorAll(".rule-time")]
+              : focused.classList.contains("find-entity-alert") ? [...root.querySelectorAll(".find-entity-alert")]
               : focused.classList.contains("rule-edit") ? [...root.querySelectorAll(".rule-edit")] : toggles;
             buttons.find(btn => btn.dataset.key === key)?.focus({ preventScroll: true });
           } else if (selected && focused?.tagName === "SUMMARY") {
@@ -4941,4 +5020,11 @@
     }
   }
   customElements.define(TAG, DecoSmsPanel);
+  // Older Home Assistant sessions can retain a previous versioned panel name.
+  for (const version of ["012", "013", "014", "015", "016", "017"]) {
+    const alias = "tplink-deco-sms-panel-v" + version;
+    if (!customElements.get(alias)) {
+      customElements.define(alias, class extends DecoSmsPanel {});
+    }
+  }
 })();

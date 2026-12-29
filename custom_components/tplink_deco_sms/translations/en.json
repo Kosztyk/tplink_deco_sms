@@ -3,7 +3,11 @@
   "issues": {
     "alert_review": {
       "title": "Review your disabled SMS alerts",
-      "description": "The Floor Plan source has been removed. {count} previously enabled SMS alerts are now disabled drafts. They cannot send messages. In Deco SMS, open Alerts and review each draft. Choose an entity and enter the state or threshold, save, then enable the alert. Delete a draft if you use a replacement. Saving alone does not enable SMS."
+      "description": "Version 0.1.5 saved {count} disabled drafts without their original triggers. In Deco SMS, open Alerts and review each draft. Enable a matching entity alert or enter, save and enable a custom condition."
+    },
+    "entity_alerts_unavailable": {
+      "title": "Entity SMS alerts paused",
+      "description": "{count} selected SMS alerts have no verified entity. Their settings are saved. Restore the original sources and check missing rules in Deco SMS → Alerts. These alerts cannot send until their matching entities are available."
     }
   },
   "config": {

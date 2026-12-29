@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.8 · Home Assistant entity alerts and reliable SMS countdowns
+
+**After upgrading**, check **Deco SMS → Open overview → Alerts → Entity alerts** and **Settings → System → Repairs**. Disabled drafts from v0.1.5 still need your review and explicit approval. [Read the upgrade guide](https://github.com/Kosztyk/tplink_deco_sms/blob/v0.1.8/custom_components/tplink_deco_sms/README.md#existing-selections).
+
+- Select native Home Assistant alerts or registered problem sensors that publish the [documented attributes](https://github.com/Kosztyk/tplink_deco_sms/blob/v0.1.8/custom_components/tplink_deco_sms/README.md#optional-public-problem-sensor-attributes). No separate alert manager is required.
+- Preserve approved messages, timing and cooldowns for matching selections. Pause missing or conflicting sources and report them in Repairs. Never replay existing incidents on startup.
+- Keep the original SMS deadline when a sensor updates its description during the delay or while waiting for the modem. Acknowledgement, recovery, loss of the source and actual changes to delivery settings still cancel pending messages.
+- Fix a blank Deco SMS page after some manual upgrades. Older panel names remain supported, and changed Python files receive new archive timestamps to avoid stale cached registrations.
+
+## 0.1.7 · Panel repair 1 (local build)
+
+- Fix an empty Deco SMS page after a manual upgrade. The previous ZIP format reused one timestamp for every file. Python could keep an older panel registration when the source size stayed the same.
+- Give the repaired JavaScript a fresh resource URL. Support earlier panel names from 0.1.2 through 0.1.6 without overriding any existing custom elements.
+- Generate reproducible ZIP timestamps from file contents and test replacement of equal-size Python modules. The integration version remains 0.1.7. No configuration or alert migration is needed for this repair.
+
+## 0.1.7 · Home Assistant entity alerts (local build)
+
+- Monitor native Alert entities and registered problem sensors through public Home Assistant state changes.
+- Preserve exactly matched legacy SMS selections, timing, messages and history. Keep v0.1.5 drafts disabled until reviewed.
+- Show a Repairs issue and pause unmatched selections. Reconnect without replaying older incidents.
+- Recheck acknowledgement and recovery before sending and suppress overlapping discovery rules.
+- Add English and Romanian panel guidance and pseudonymous diagnostics.
+
 ## 0.1.5 · Review previous Floor Plan alerts before relying on SMS
 
 > [!WARNING]

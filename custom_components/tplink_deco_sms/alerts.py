@@ -21,7 +21,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import alert_rules as rules
-from . import discovery, mesh, metrics, system_alerts
+from . import discovery, entity_alerts, mesh, metrics, system_alerts
 from .const import DOMAIN
 from .discovery_catalog import Scan
 
@@ -35,6 +35,11 @@ def _preview(rule):
     """Bind the confirmation dialog to the exact suggestion it displayed."""
     fields = (
         "id",
+        "entity_id",
+        "description",
+        "source_entity_id",
+        "alert_id",
+        "registry_id",
         "name",
         "value",
         "unit",
@@ -64,6 +69,7 @@ class Pending:
     stage: str = "waiting"
     submitted_at: float | None = None
     cancelled: bool = False
+    occurrence: str | None = None
     new_clients: frozenset[str] = frozenset()
     # Coalesced system events live only until delivery or cancellation.
     events: set[str | tuple[str, str]] = field(default_factory=set)
@@ -99,6 +105,12 @@ class AlertEngine:
         )
         self._startup_end = time() if starting else 0
         self._review_issue = False
+        self._missing_entities = 0
+        self._bindings = set()
+        self.recovery_sources = {}
+        self.entities = entity_alerts.EntityAlerts(
+            hass, self._provider_changed, self._incident
+        )
         self._system_listeners = []
         self.history = []
         self.last = {}
@@ -127,22 +139,16 @@ class AlertEngine:
         # b15 persisted enabled rule copies with hard-coded delays. Migrate
         # only built-in timing and keep the original trigger and user choices.
         for key, rule in state.get("enabled", {}).items():
-            # Never resolve an old manager trigger or infer one from its ID.
-            # Only Deco's own previously enabled snapshots can become drafts.
-            if (
-                rule.get("source") == "floorplan"
-                or rule.get("condition") == "floorplan"
-            ):
-                draft = rules.review_draft(rule, self.timings.pop(key, {}))
-                self.custom[draft["id"]] = draft
-                if key in self.last:
-                    self.last[draft["id"]] = self.last.pop(key)
-                migrated = True
-                continue
             if rule.get("review_required") or self.custom.get(key, {}).get(
                 "review_required"
             ):
                 migrated = True
+                continue
+            if rule["source"] in ("floorplan", "entity"):
+                # The only legacy input is our own previously approved snapshot.
+                if rule["source"] == "floorplan":
+                    rule = entity_alerts.legacy_selection(rule)
+                self.enabled[key] = {**rule, **self.timings.get(key, {})}
                 continue
             if rule.get("custom") or rule["source"] == "discovery":
                 self.enabled[key] = rule
@@ -209,7 +215,97 @@ class AlertEngine:
         if self._startup_end:
             self._startup_end = time()
         self._active = True
+        self.entities.start()
         self._subscribe()
+
+    def _provider_summary(self):
+        selected = [r for r in self.enabled.values() if r["source"] == "entity"]
+        items = self.entities.readings
+        native = sum(
+            item.rule["entity_id"].startswith("alert.") for item in items.values()
+        )
+        return {
+            "rules": len(items),
+            "native": native,
+            "binary": len(items) - native,
+            "enabled": len(selected),
+            "missing": sum(self.entities.current(rule) is None for rule in selected),
+        }
+
+    def _sync_entity_issue(self):
+        count = self._provider_summary()["missing"] if self._active else 0
+        if count == self._missing_entities:
+            return
+        self._missing_entities = count
+        issue_id = f"entity_alerts_unavailable_{self.entry.entry_id}"
+        if count:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                config_entry_id=self.entry.entry_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="entity_alerts_unavailable",
+                translation_placeholders={"count": str(count)},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    @callback
+    def _provider_changed(self):
+        self._subscribe()
+        self._schedule_refresh()
+
+    def _offline_recovered(self, rule):
+        return rule.get("offline") and self._recovered(
+            self.hass.states.get(rule["source_entity_id"])
+        )
+
+    @callback
+    def _incident(self, old, new):
+        """React once per occurrence. ACK and reopening never start a timer."""
+        key = new.rule["id"]
+        rule = self.enabled.get(key)
+        if not rule or self.entities.current(rule) is None:
+            return
+        self._schedule_refresh()
+        if new.acknowledged:
+            self.cancel(key, "acknowledged")
+        elif not new.active or self._offline_recovered(rule):
+            self.cancel(key, "recovered")
+        elif (
+            not old.active and not old.acknowledged
+        ) or new.occurrence != old.occurrence:
+            self.cancel(key, "recovered")
+            if key not in self._muting and self._allowed():
+                self._queue(rule, occurrence=new.occurrence)
+
+    def _bind_entities(self):
+        """Retain unmatched selections, including their original approval."""
+        self.recovery_sources = {}
+        self._bindings = set()
+        changed = False
+        for key, rule in self.enabled.items():
+            if rule["source"] != "entity":
+                continue
+            if (updated := self.entities.bind(rule)) and updated != rule:
+                if updated["entity_id"] != rule["entity_id"]:
+                    self.cancel(key, "unavailable")
+                self.enabled[key] = rule = updated
+                changed = True
+            item = self.entities.current(rule)
+            if item is None:
+                self.cancel(key, "unavailable")
+                continue
+            self._bindings.update(item.matches)
+            if rule.get("offline"):
+                self.recovery_sources.setdefault(rule["source_entity_id"], []).append(
+                    key
+                )
+        if changed:
+            self.store.async_delay_save(self.snapshot, 1)
+        self._sync_entity_issue()
 
     def _subscribe(self):
         if self._unsub:
@@ -219,15 +315,21 @@ class AlertEngine:
         self.by_entity = {}
         if not self._active:
             return
+        self._bind_entities()
         self._system_listeners = list(
             system_alerts.subscribe(self.hass, self.enabled, self._system_event)
         )
         for rule in self.enabled.values():
-            if rule["condition"] not in ("local", "system") and not rule[
-                "id"
-            ].startswith("n_node_"):
+            if entity_alerts.covered(rule, self._bindings):
+                self.cancel(rule["id"], "disabled")
+                continue
+            if (
+                rule["source"] != "entity"
+                and rule["condition"] not in ("local", "system")
+                and not rule["id"].startswith("n_node_")
+            ):
                 self.by_entity.setdefault(rules.watch(rule), []).append(rule)
-        tracked = tuple(self.by_entity)
+        tracked = tuple(self.by_entity.keys() | self.recovery_sources.keys())
         if tracked:
             self._unsub = async_track_state_change_event(
                 self.hass, tracked, self._changed
@@ -312,9 +414,17 @@ class AlertEngine:
         return Scan(self.hass, self._catalog, time(), self._startup_end)
 
     def _definitions(self, scan=None):
+        entities = {
+            k: item.rule
+            for k, item in self.entities.readings.items()
+            if k not in self.enabled or self.entities.current(self.enabled[k])
+        }
+        covered = {v for k in entities for v in self.entities.readings[k].matches}
+        protected = self.enabled.keys() | self.preferences.keys() | self.timings.keys()
         discovered = {
             key: {**base, **self.preferences.get(key, {})}
             for key, base in discovery.state_rules(self.hass).items()
+            if key in protected or not entity_alerts.covered(base, covered)
         }
         for key, base in system_alerts.system_rules().items():
             discovered[key] = {**base, **self.preferences.get(key, {})}
@@ -336,9 +446,9 @@ class AlertEngine:
         for key, rule in discovered.items():
             if key in self.enabled:
                 rule["message"] = self.enabled[key]["message"]
-        protected = self.enabled.keys() | self.preferences.keys() | self.timings.keys()
         discovered = (scan or self._scan()).select(discovered, protected)
         return {
+            **entities,
             **discovered,
             **rules.network_rules(self.hass, self.entry),
             **rules.server_rules(self.hass),
@@ -354,6 +464,13 @@ class AlertEngine:
 
     def _enabled_status(self, rule):
         """Return (active, source missing) using the same checks as the sensors."""
+        if rule["source"] == "entity":
+            item = self.entities.current(rule)
+            return bool(
+                item and item.active and not self._offline_recovered(rule)
+            ), item is None
+        if entity_alerts.covered(rule, self._bindings):
+            return False, False
         if rule["condition"] == "system":
             return rule["id"] in self.pending, False
         if rule["condition"] == "local":
@@ -406,6 +523,9 @@ class AlertEngine:
                 self.store.async_delay_save(self.snapshot, 1)
         output = []
         for key, rule in {**self.enabled, **available}.items():
+            managed = rule["source"] == "entity"
+            if managed and key in self.enabled:
+                rule = self.enabled[key]
             local = rule["condition"] == "local"
             system = rule["condition"] == "system"
             condition = (
@@ -438,6 +558,17 @@ class AlertEngine:
                 or (not (local or system) and state is None),
                 "overridden": key in self.preferences or key in self.timings,
             }
+            if managed:
+                row["active"], row["missing"] = self._enabled_status(rule)
+                item = self.entities.current(rule)
+                row["acknowledged"] = bool(item and item.acknowledged)
+                for private in ("alert_id", "registry_id"):
+                    row.pop(private, None)
+                if not row["missing"]:
+                    row["description"] = available[key]["description"]
+                    row["preview"] = _preview(available[key])
+            if entity_alerts.covered(rule, self._bindings):
+                row.update(shadowed=True, active=False)
             if key in self.enabled:
                 row["source_missing"] = self._enabled_status(self.enabled[key])[1]
             if rule["source"] == "discovery":
@@ -454,6 +585,7 @@ class AlertEngine:
         )
         return {
             "rules": output,
+            "entity_alerts": self._provider_summary(),
             "discovery": scan.public(),
             "history": [dict(v) for v in self.history],
             "server_time": time(),
@@ -571,13 +703,18 @@ class AlertEngine:
                         and self.hass.states.get(rules.watch(available[key])) is None
                     ):
                         raise ServiceValidationError("This alert source is missing.")
+                    if entity_alerts.covered(available[key], self._bindings):
+                        raise ServiceValidationError(
+                            "An enabled entity alert covers this alert."
+                        )
                     if "preview" in data and data["preview"] != _preview(
                         available[key]
                     ):
                         raise ServiceValidationError(
                             "Alert settings changed. Refresh and review the new preview."
                         )
-                    enabled[key] = available[key]
+                    if key not in enabled or available[key]["source"] != "entity":
+                        enabled[key] = available[key]
                 else:
                     enabled.pop(key, None)
             else:
@@ -680,6 +817,9 @@ class AlertEngine:
         old = event.data.get("old_state")
         new = event.data.get("new_state")
         eid = event.data["entity_id"]
+        if self._recovered(new):
+            for key in self.recovery_sources.get(eid, ()):
+                self.cancel(key, "recovered")
         for rule in sorted(
             self.by_entity.get(eid, ()), key=lambda r: rules.LEVELS.index(r["severity"])
         ):
@@ -800,7 +940,7 @@ class AlertEngine:
             ):
                 self._queue(rule)
 
-    def _queue(self, rule):
+    def _queue(self, rule, *, occurrence=None):
         key = rule["id"]
         previous = self.pending.get(key)
         if previous is not None and previous.submitted_at is None:
@@ -819,7 +959,13 @@ class AlertEngine:
                 reason="cooldown",
             )
             return
-        token = Pending(key, rule["name"], triggered, triggered + rule["hold_seconds"])
+        token = Pending(
+            key,
+            rule["name"],
+            triggered,
+            triggered + rule["hold_seconds"],
+            occurrence=occurrence,
+        )
         if rule["condition"] == "local" and rule["value"] == "new_client":
             token.new_clients = self.coord.monitor.new_clients
         self.pending[key] = token
@@ -848,6 +994,12 @@ class AlertEngine:
             return "settings_changed"
         if monotonic() > deadline:
             return "expired"
+        if rule["source"] == "entity":
+            if self._offline_recovered(rule):
+                return "recovered"
+            return self.entities.check(rule, token.occurrence)
+        if entity_alerts.covered(rule, self._bindings):
+            return "disabled"
         if rule["condition"] == "system":
             return None if system_alerts.still_active(self.hass, token) else "recovered"
         if rule["source"] == "discovery" and not discovery.current(self.hass, rule):
@@ -937,6 +1089,8 @@ class AlertEngine:
             return
         self._active = False
         self._stopped = True
+        self.entities.stop()
+        self._sync_entity_issue()
         if self._refresh is not None:
             self._refresh.cancel()
             self._refresh = None

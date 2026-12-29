@@ -3,7 +3,11 @@
   "issues": {
     "alert_review": {
       "title": "Verifică alertele SMS dezactivate",
-      "description": "Sursa Plan locuință a fost eliminată. Numărul de alerte SMS active anterior și salvate acum drept ciorne dezactivate este {count}. Acestea nu mai trimit mesaje. În Deco SMS, deschide Alerte și verifică fiecare ciornă. Alege o entitate, introdu starea sau pragul, salvează și apoi activează alerta. Șterge ciorna dacă ai înlocuit-o. Simpla salvare nu activează alerta."
+      "description": "Versiunea 0.1.5 a salvat {count} alerte ca schițe dezactivate, fără condițiile originale. În Deco SMS, deschide Alerte și verifică fiecare schiță. Alege și activează alerta de entitate corespunzătoare sau completează, salvează și activează o regulă personalizată."
+    },
+    "entity_alerts_unavailable": {
+      "title": "Alerte SMS de entitate suspendate",
+      "description": "Pentru {count} alerte SMS selectate lipsește o entitate verificată. Setările sunt păstrate. Restabilește sursele și verifică regulile lipsă în Deco SMS → Alerte. Până la reconectare, aceste alerte nu pot trimite SMS."
     }
   },
   "config": {

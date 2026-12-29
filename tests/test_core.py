@@ -1287,32 +1287,59 @@ async def verify_discovery_filters(hass, entry, action, calls, user):
     return current["discovery"]["settings"], key
 
 
-async def stage_legacy_alert(hass, entry):
-    """Upgrade an actual stored snapshot while the config entry is unloaded."""
+async def stage_alert_upgrades(hass, entry):
+    """Load a 0.1.4 selection and a 0.1.5 draft through the real SMS store."""
     from custom_components.tplink_deco_sms.alerts import store_for
 
     store = store_for(hass, entry)
     state = await store.async_load()
-    key = "f_" + "a" * 32
-    state["enabled"][key] = {
-        "id": key,
+    saved = {
+        "id": "f_" + "a" * 32,
         "source": "floorplan",
         "custom": False,
+        "entity_id": "binary_sensor.private_alarm",
+        "name": "Approved private alarm",
+        "message": "Use the approved SMS",
+        "severity": "critical",
+        "condition": "floorplan",
+        "value": "opaque-existing-token",
+        "hold_seconds": 1,
+        "cooldown_minutes": 7,
+    }
+    key = saved["id"]
+    state["enabled"][key] = saved
+    state["timings"][key] = {"hold_seconds": 1, "cooldown_minutes": 7}
+    state["last"][key] = 1700000000
+    state["history"].insert(
+        0,
+        {
+            "source": "alert",
+            "status": "sent",
+            "time": 1700000000,
+            "name": saved["name"],
+        },
+    )
+    draft_id = "c_" + "b" * 32
+    state["custom"][draft_id] = {
+        "id": draft_id,
+        "source": "custom",
+        "custom": True,
         "entity_id": "binary_sensor.other",
         "name": "Private warning",
         "message": "Former approved text",
         "severity": "warning",
-        "condition": "floorplan",
-        "value": "opaque-old-condition",
+        "review_required": True,
+        "condition": "equals",
+        "value": "",
         "hold_seconds": 0,
-        "cooldown_minutes": 15,
+        "cooldown_minutes": 7,
     }
-    state["timings"][key] = {"hold_seconds": 0, "cooldown_minutes": 7}
     await store.async_save(state)
+    return saved, draft_id
 
 
 async def verify_legacy_review(hass, entry, action, calls, draft_id, target):
-    """Only explicit review, saving and re-enabling can arm the migrated rule."""
+    """Only explicit review, saving and re-enabling can arm an existing draft."""
     from homeassistant.helpers import issue_registry as ir
 
     from custom_components.tplink_deco_sms import diagnostics
@@ -1335,7 +1362,6 @@ async def verify_legacy_review(hass, entry, action, calls, draft_id, target):
     assert draft["entity_id"] == "binary_sensor.other"
     assert (draft["hold_seconds"], draft["cooldown_minutes"]) == (0, 7)
     assert not any(r["source"] == "floorplan" for r in rows)
-    assert "opaque-old-condition" not in json.dumps(rows)
     report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     for private in (draft["name"], draft["message"], draft["entity_id"], draft_id):
         assert private not in json.dumps(report)
@@ -1389,7 +1415,309 @@ async def verify_legacy_review(hass, entry, action, calls, draft_id, target):
     assert len(calls) == sent + 1 and calls[-1][0][-1] == draft["message"], (
         entry.runtime_data.alerts.history[:2]
     )
-    print("Stored alert migration, warning, draft lockout and explicit review OK")
+    print("0.1.5 draft persistence, warning, lockout and explicit review OK")
+
+
+async def verify_entity_alerts(hass, entry, action, calls, saved):
+    """Use Core state and registry events without importing a second integration."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.tplink_deco_sms import diagnostics
+
+    registry = er.async_get(hass)
+    engine = entry.runtime_data.alerts
+    gateway = {"entry_id": entry.entry_id}
+    before = len(calls)
+    key, source = saved["id"], saved["entity_id"]
+
+    async def read():
+        await hass.async_block_till_done()
+        return await action(DOMAIN, "list_alerts", gateway)
+
+    async def toggle(row, enabled):
+        data = {**gateway, "operation": "toggle", "enabled": enabled, "id": row["id"]}
+        if enabled:
+            data["preview"] = row["preview"]
+        return await action(DOMAIN, "set_alert", data)
+
+    def selected(result):
+        return next(r for r in result["rules"] if r["id"] == key)
+
+    def warning():
+        return ir.async_get(hass).async_get_issue(
+            DOMAIN, f"entity_alerts_unavailable_{entry.entry_id}"
+        )
+
+    def sensor(uid, slug, provider="sample_provider"):
+        return registry.async_get_or_create(
+            "binary_sensor",
+            provider,
+            uid,
+            suggested_object_id=slug,
+            original_device_class="problem",
+            hidden_by=er.RegistryEntryHider.INTEGRATION,
+        ).entity_id
+
+    # Loading the SMS entry before the matching sensor must leave the approval
+    # intact but suspended. The original source is free to operate independently.
+    hass.states.async_set(source, "off", {"device_class": "smoke"})
+    missing = await read()
+    assert (
+        missing["entity_alerts"]["enabled"] == missing["entity_alerts"]["missing"] == 1
+    )
+    assert selected(missing)["enabled"] and selected(missing)["source_missing"]
+    assert not selected(missing)["active"] and engine.last[key] == 1700000000
+    assert warning() and warning().translation_placeholders == {"count": "1"}
+    assert any(
+        h.get("name") == saved["name"] and h["time"] == 1700000000
+        for h in missing["history"]
+    )
+    duplicate = next(
+        r
+        for r in missing["rules"]
+        if r["source"] == "discovery"
+        and r["entity_id"] == source
+        and r["value"] == "on"
+    )
+    await toggle(duplicate, True)
+
+    monitor = sensor(key, "private_problem")
+    details = {
+        "device_class": "problem",
+        "alert_monitor": True,
+        "alert_id": saved["value"],
+        "source_entity_id": source,
+        "alert_name": "Current problem label",
+        "description": "Problem present",
+        "severity": "critical",
+        "offline": False,
+        "matches": [{"condition": "equals", "value": "on"}],
+    }
+    incident = "2026-01-01T10:00:00+00:00"
+
+    async def publish(occurrence=None, acknowledged=False, **override):
+        attrs = {
+            **details,
+            "occurrence_id": occurrence,
+            "acknowledged": acknowledged,
+            **override,
+        }
+        hass.states.async_set(
+            monitor, "on" if occurrence and not acknowledged else "off", attrs
+        )
+        return await read()
+
+    # Neither a lookalike entity nor a repurposed unique ID may inherit a saved approval.
+    assert selected(await publish(incident, alert_id="replacement"))["source_missing"]
+    assert selected(await publish(incident, source_entity_id="binary_sensor.mismatch"))[
+        "source_missing"
+    ]
+    assert selected(await publish(incident, matches=[{"condition": "equals"}]))[
+        "source_missing"
+    ]
+    hass.states.async_remove(monitor)
+    await read()
+    first = await publish(incident)
+    assert (
+        first["entity_alerts"]["binary"] == 1 and not first["entity_alerts"]["missing"]
+    )
+    row = selected(first)
+    assert not warning()
+    assert row["source"] == "entity" and row["entity_id"] == monitor
+    assert row["enabled"] and row["active"] and not row["source_missing"]
+    assert row["message"] == saved["message"] and row["timing_overridden"]
+    assert (row["hold_seconds"], row["cooldown_minutes"]) == (1, 7)
+    assert row["pending"] is None and len(calls) == before
+    shadow = next(r for r in first["rules"] if r["id"] == duplicate["id"])
+    assert shadow["enabled"] and shadow["shadowed"] and not shadow["active"]
+    assert not any(
+        r["source"] == "discovery" and r["entity_id"] == monitor for r in first["rules"]
+    )
+    report = json.dumps(
+        await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    )
+    for private in (
+        key,
+        saved["message"],
+        source,
+        saved["value"],
+        monitor,
+        details["alert_name"],
+        incident,
+    ):
+        assert private not in report
+
+    # The original and the published entity can change together. Only the
+    # published entity may start a countdown while the approval covers both.
+    await publish()
+    hass.states.async_set(source, "on", {"device_class": "smoke"})
+    assert selected(await publish(incident))["pending"]
+    assert duplicate["id"] not in engine.pending
+    ack = selected(await publish(incident, acknowledged=True))
+    assert ack["acknowledged"] and not ack["active"] and key not in engine.pending
+    assert selected(await publish(incident))["pending"] is None
+    hass.states.async_set(source, "off", {"device_class": "smoke"})
+    await publish()
+    assert selected(await publish(incident))["pending"]
+    assert selected(await publish())["pending"] is None
+    assert selected(await publish(incident))["pending"]
+    hass.states.async_set(monitor, "unavailable")
+    assert selected(await read())["source_missing"] and key not in engine.pending
+    assert selected(await publish(incident))["pending"] is None
+    assert len(calls) == before and engine.last[key] == 1700000000
+    await toggle(shadow, False)
+
+    # Home Assistant permits two platforms to claim the same unique_id.
+    # An ambiguous match must cancel a held SMS and suspend the selection.
+    await publish()
+    assert selected(await publish(incident))["pending"]
+    conflict = sensor(key, "second_problem", "second_provider")
+    hass.states.async_set(
+        conflict, "on", {**details, "occurrence_id": incident, "acknowledged": False}
+    )
+    assert selected(await read())["source_missing"] and key not in engine.pending
+    assert warning()
+    hass.states.async_remove(conflict)
+    resumed = selected(await read())
+    assert resumed["active"] and not resumed["pending"] and len(calls) == before
+    assert not warning()
+
+    # Reconnect with an ongoing alert and reload the gateway. A later fresh
+    # activation uses the exact approved message and cooldown only once.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await start_alerts(hass, entry)
+    engine = entry.runtime_data.alerts
+    restored = selected(await read())
+    assert restored["active"] and restored["enabled"] and restored["pending"] is None
+    assert engine.last[key] == 1700000000 and len(calls) == before
+    await publish()
+    entry.runtime_data.last_send = None
+    pending = selected(await publish("2026-01-01T10:01:00+00:00"))["pending"]
+    assert pending["due_at"] - pending["triggered_at"] == 1
+    async with asyncio.timeout(5):
+        while key in engine.pending:
+            await asyncio.sleep(0.05)
+    assert len(calls) == before + 1 and calls[-1][0][-1] == saved["message"]
+    await publish()
+    await publish("2026-01-01T10:02:00+00:00")
+    assert engine.history[0]["reason"] == "cooldown" and len(calls) == before + 1
+    await publish()
+
+    # An offline sensor can trail its actual source by an event loop turn.
+    # The source becoming healthy must immediately veto the countdown.
+    vacuum = "vacuum.private_machine"
+    offline = sensor("ordinary_provider_id", "private_machine_problem")
+    offline_attrs = {
+        **details,
+        "alert_id": "unrelated-offline-token",
+        "source_entity_id": vacuum,
+        "alert_name": "Machine offline",
+        "offline": True,
+        "severity": "unavailable",
+        "matches": [{"condition": "equals", "value": "unavailable"}],
+        "acknowledged": False,
+        "occurrence_id": None,
+    }
+    hass.states.async_set(vacuum, "docked")
+    hass.states.async_set(offline, "off", offline_attrs)
+    choice = next(r for r in (await read())["rules"] if r["entity_id"] == offline)
+    assert (
+        choice["source"] == "entity"
+        and not choice["enabled"]
+        and choice["hold_seconds"] == 15
+    )
+    await toggle(choice, True)
+    hass.states.async_set(vacuum, "unavailable")
+    await hass.async_block_till_done()
+    assert choice["id"] not in engine.pending
+    hass.states.async_set(offline, "on", {**offline_attrs, "occurrence_id": incident})
+    await hass.async_block_till_done()
+    ticket = engine.pending[choice["id"]]
+    assert ticket.due_at - ticket.triggered_at == 15
+    hass.states.async_set(vacuum, "docked")
+    await hass.async_block_till_done()
+    assert choice["id"] not in engine.pending and len(calls) == before + 1
+    await toggle(choice, False)
+    print(
+        "0.1.4 migration, registry identity, duplicate filtering, privacy, reconnect and recovery guards OK"
+    )
+
+
+async def verify_native_alert(hass, entry, action, calls):
+    """Exercise a real built-in Alert entity, including its acknowledgement actions."""
+    from homeassistant.setup import async_setup_component
+
+    gateway = {"entry_id": entry.entry_id}
+    engine = entry.runtime_data.alerts
+    watched, native = "input_boolean.native_trigger", "alert.native_example"
+    before = len(calls)
+    hass.states.async_set(watched, "on")
+    assert await async_setup_component(
+        hass,
+        "alert",
+        {
+            "alert": {
+                "native_example": {
+                    "entity_id": watched,
+                    "name": "Native example",
+                    "repeat": 60,
+                    "skip_first": True,
+                    "notifiers": [],
+                }
+            }
+        },
+    )
+
+    async def read(expected):
+        await hass.async_block_till_done()
+        assert hass.states.get(native).state == expected
+        listing = await action(DOMAIN, "list_alerts", gateway)
+        assert listing["entity_alerts"]["native"] == 1
+        found = [r for r in listing["rules"] if r["entity_id"] == native]
+        assert len(found) == 1 and found[0]["source"] == "entity"
+        return found[0]
+
+    candidate = await read("on")
+    key = candidate["id"]
+    assert candidate["active"] and not candidate["enabled"]
+
+    async def edit(operation, **data):
+        await action(
+            DOMAIN, "set_alert", {**gateway, "operation": operation, "id": key, **data}
+        )
+
+    await edit("toggle", enabled=True, preview=candidate["preview"])
+    assert (await read("on"))["pending"] is None and len(calls) == before
+    await edit("timing", rule={"hold_seconds": 30, "cooldown_minutes": 5})
+    hass.states.async_set(watched, "off")
+    assert not (await read("idle"))["active"]
+    hass.states.async_set(watched, "on")
+    assert (await read("on"))["pending"]
+    await action("alert", "turn_off", {"entity_id": native}, response=False)
+    ack = await read("off")
+    assert ack["acknowledged"] and not ack["active"] and not ack["pending"]
+    await action("alert", "turn_on", {"entity_id": native}, response=False)
+    assert not (await read("on"))["pending"]
+    hass.states.async_set(watched, "off")
+    assert not (await read("idle"))["acknowledged"]
+    assert len(calls) == before
+    await edit("timing", rule={"hold_seconds": 0, "cooldown_minutes": 5})
+    entry.runtime_data.last_send = None
+    hass.states.async_set(watched, "on")
+    await read("on")
+    async with asyncio.timeout(5):
+        while len(calls) == before:
+            await asyncio.sleep(0.05)
+    await hass.async_block_till_done()
+    assert len(calls) == before + 1 and calls[-1][0][-1] == candidate["message"]
+    hass.states.async_set(watched, "off")
+    assert (await read("idle"))["pending"] is None
+    await edit("toggle", enabled=False)
+    assert key not in engine.enabled
+    print(
+        "Built-in HA Alert discovery, acknowledgement, silence on reopening and single SMS OK"
+    )
 
 
 async def run(hass, version):
@@ -1935,14 +2263,14 @@ async def run(hass, version):
     assert not frontend.async_panel_exists(hass, ROUTE)
     assert not hass.services.has_service(DOMAIN, "list_gateways")
     if current:
-        await stage_legacy_alert(hass, entry)
+        legacy, draft_id = await stage_alert_upgrades(hass, entry)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     panel(hass, version)
     assert set(hass.services.async_services()[DOMAIN]) == actions
     assert state("sms_status") == "ok"
     if current:
-        [draft_id] = [
+        assert [draft_id] == [
             key
             for key, rule in entry.runtime_data.alerts.custom.items()
             if rule.get("review_required")
@@ -1974,6 +2302,8 @@ async def run(hass, version):
         )
         print("Rule persistence and private history survived reload without replay")
         await verify_legacy_review(hass, entry, action, calls, draft_id, target)
+        await verify_entity_alerts(hass, entry, action, calls, legacy)
+        await verify_native_alert(hass, entry, action, calls)
     print("Unload, setup, reload and service recovery OK")
     assert await hass.config_entries.async_unload(entry.entry_id)
 

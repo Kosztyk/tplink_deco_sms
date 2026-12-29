@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -9,6 +10,26 @@ from zipfile import ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "custom_components/tplink_deco_sms/"
 BLUEPRINTS = "blueprints/automation/tplink_deco_sms/"
+
+
+def zip_timestamp(data: bytes) -> tuple[int, ...]:
+    """Derive a reproducible ZIP time from each member's exact bytes."""
+    # CPython's timestamp cache compares mtime and size. A single fixed ZIP
+    # time let the 0.1.2 panel survive a same-size 0.1.7 replacement. Use
+    # two-second DOS time slots before the legacy 2026-01-01 timestamp.
+    start = datetime(2020, 1, 1)
+    step = timedelta(seconds=2)
+    slots = (datetime(2026, 1, 1) - start) // step
+    index = int.from_bytes(sha256(data).digest(), "big") % slots
+    return (start + index * step).timetuple()[:6]
+
+
+def write_member(archive: ZipFile, name: str, data: bytes) -> None:
+    """Store the same bytes used to compute the timestamp."""
+    info = ZipInfo(name, date_time=zip_timestamp(data))
+    info.create_system = 3
+    info.external_attr = 0o100644 << 16
+    archive.writestr(info, data)
 
 
 def build():
@@ -30,6 +51,7 @@ def build():
         "manifest.json",
         "__init__.py",
         "panel.js",
+        "entity_alerts.py",
         "brand/icon.png",
         "brand/icon@2x.png",
         "LICENSE",
@@ -59,10 +81,7 @@ def build():
                 )
             ):
                 raise ValueError(f"Unexpected release file {name}")
-            info = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, path.read_bytes())
+            write_member(archive, name, path.read_bytes())
     with ZipFile(artifact) as archive:
         if archive.namelist() != files or archive.testzip() is not None:
             raise ValueError("Invalid archive")

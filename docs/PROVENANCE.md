@@ -1,5 +1,13 @@
 # Source and interoperability review
 
+## Changes in 0.1.8
+
+The release incorporates the local 0.1.7 entity alert and panel updates below. A sensor description update now leaves an existing SMS approval intact. Regression tests use simulated sensors and a simulated modem. The packaging script derives ZIP timestamps from file contents to prevent stale panel registrations. No additional services, credentials or runtime dependencies are introduced.
+
+## Changes in 0.1.7
+
+Entity alert support uses the public Home Assistant state machine, events and entity registry. The integration does not inspect another integration’s data, rebuild its rule keys or call provider-specific services. The migration reads previously approved settings from the local Deco SMS store. No new dependencies, credentials, device lists or router assets were added.
+
 ## Changes in 0.1.5
 
 Removed the integration with Floorplan Alert Manager. Migration reads only snapshots from the Deco SMS store, discards foreign identifiers and trigger values, and uses the public Home Assistant issue registry for the review warning. No new dependencies, third-party assets or credentials were added.

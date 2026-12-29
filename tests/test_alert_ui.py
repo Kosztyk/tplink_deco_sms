@@ -54,7 +54,7 @@ window.discover=(language='en')=>{
   rules.push({id:'wan',source:'network',name:'Wired WAN',severity:'critical',message:'Check wired internet',description:'WAN down',enabled:false});
   init(language);
 };
-let discovery;
+let discovery,entity_alerts;
 window.catalogue=(language='en')=>{
   rules=[
     {...defaults[0],device_key:"a",integration:"local_hub"},
@@ -122,7 +122,7 @@ async function callWS(c){calls.push(c);
    else throw Error();
  }
  if(c.service==='set_alert'||c.service==='list_alerts'){
-   const response=structuredClone({rules,history,discovery,server_time:Date.now()/1000-7200});
+   const response=structuredClone({rules,history,discovery,entity_alerts,server_time:Date.now()/1000-7200});
    if(c.service==='list_alerts'&&window.defer){
      window.defer=false;
      await new Promise(resolve=>window.release=resolve);
@@ -487,24 +487,113 @@ def scenario(browser, width):
         assert page.evaluate("JSON.stringify(rules)") == before_remove
         assert not page.evaluate("calls.some(c=>c.service==='send_sms')")
 
-        # A fresh installation has no legacy alert sources or drafts.
+        # Entity alerts and draft controls appear only where applicable.
         page.evaluate("discover()")
         click("Alerts")
         mode = field("Filter alerts")
         mode.wait_for()
         options = mode.locator("option").evaluate_all("(a)=>a.map(o=>o.value)")
-        assert not {"floorplan", "manual", "server", "reminder", "drafts"}.intersection(
+        assert not {"entity", "manual", "server", "reminder", "drafts"}.intersection(
             options
         )
         assert {"network", "discovery"}.issubset(options)
         assert len([k for k in options if k.startswith("discovery:")]) == 8
         assert switches.count() == 10
         assert page.locator(".alert-toggle[aria-checked=true]").count() == 0
-        assert "Floor Plan" not in page.locator(".alerts-ui").inner_text()
+        assert not page.locator(".entity-alerts-notice").count()
         size("auto")
         click("View discovered")
         assert mode.input_value() == "discovery" and switches.count() == 9
         assert not page.locator("img").count()
+        # Entity alerts appear dynamically. Acknowledgement and paused SMS
+        # are independent of the ability to turn off a saved selection.
+        mode.blur()
+        page.evaluate("""() => {
+          window.beforeEntities=structuredClone(rules);
+          const base={source:"entity",enabled:false,condition:"equals",value:"on",
+                      severity:"critical",hold_seconds:0,cooldown_minutes:5,message:"Check it"};
+          const target="binary_sensor.garage_input";
+          const sensor="binary_sensor.very_long_example_entity_for_small_screen_checks";
+          rules=[
+            {...base,id:"e_one",entity_id:"alert.stairs",name:"Stairs",acknowledged:true,
+             active:false,preview:"view-1"},
+            {...base,id:"e_two",entity_id:sensor,name:"Garage door",description:"Open",
+             source_entity_id:target,enabled:true,active:true},
+            {...base,id:"e_similar",entity_id:"binary_sensor.next",name:"Next room",
+             source_entity_id:target+"_2"},
+            {...base,id:"e_missing",entity_id:"binary_sensor.retired",name:"Retired",
+             source_missing:true,pending_binding:true,enabled:true},
+            {...base,id:"e_draft",custom:true,source:"custom",entity_id:target,name:"Saved text",
+             review_required:true,value:""},
+            {...defaults[2],shadowed:true},
+          ];
+          entity_alerts={rules:3,native:1,binary:2,enabled:2,missing:1};
+          return tick();
+        }""")
+        summary = page.locator(".entity-alerts-notice")
+        assert "Entity alerts · 3" in summary.inner_text()
+        assert "Home Assistant alerts (1)" in summary.inner_text()
+        assert "Binary sensors (2)" in summary.inner_text()
+        assert "SMS enabled (2)" in summary.inner_text()
+        assert "SMS paused (1)" in summary.inner_text()
+        assert page.get_by_role("switch", name="Smoke").is_disabled()
+        assert (
+            "Covered by an enabled entity alert"
+            in page.locator(".alerts-ui").inner_text()
+        )
+        click("Review paused alerts")
+        assert mode.input_value() == "entity:paused" and switches.count() == 1
+        assert switches.first.is_enabled()
+        assert switches.first.get_attribute("aria-checked") == "true"
+        assert page.locator(".rule-time").is_disabled()
+        assert "Source missing" in page.locator(".alert-row").inner_text()
+        assert (
+            "Waiting for a matching alert entity"
+            in page.locator(".alert-row").inner_text()
+        )
+        size("paused")
+        click("View entity alerts")
+        assert mode.input_value() == "entity" and switches.count() == 4
+        assert page.locator(".rule-edit").count() == 0
+        assert "Acknowledged" in page.locator(".alerts-ui").inner_text()
+        assert "Active" in page.locator(".condition-now").all_inner_texts()
+        size("entities")
+        writes = "calls.filter(c=>c.service==='set_alert').length"
+        count = page.evaluate(writes)
+        click("Review drafts")
+        click("Find related alerts")
+        assert switches.count() == 1
+        assert switches.first.get_attribute("aria-label") == "Garage door"
+        assert page.evaluate(writes) == count
+        click("View entity alerts")
+        page.get_by_role("switch", name="Stairs").click()
+        assert (
+            "alert.stairs · State is on"
+            in page.locator("dialog[open]").last.inner_text()
+        )
+        click("Enable alert")
+        assert page.evaluate(writes) == count + 1
+        assert (
+            page.evaluate(
+                "calls.filter(c=>c.service==='set_alert').at(-1).service_data.preview"
+            )
+            == "view-1"
+        )
+        page.evaluate("init('ro')")
+        click("Alerte")
+        assert "SMS suspendat (1)" in summary.inner_text()
+        click("Vezi alertele de entitate")
+        assert "Confirmată" in page.locator(".condition-now").all_inner_texts()
+        size("entities-ro")
+        click("Verifică alertele suspendate")
+        assert field("Filtrează alertele").input_value() == "entity:paused"
+        page.evaluate("""() => {
+          rules=window.beforeEntities;
+          entity_alerts=undefined;
+          init();
+        }""")
+        click("Alerts")
+        mode.select_option("discovery")
         # Only the saved custom draft is retained. The administrator must choose
         # the new condition before it can ever be enabled. Other rules still work.
         mode.blur()
@@ -517,9 +606,9 @@ def scenario(browser, width):
           return tick();
         }""")
         assert page.get_by_role("switch", name="Smoke").is_enabled()
-        assert mode.locator("option[value='floorplan']").count() == 0
+        assert mode.locator("option[value='entity']").count() == 0
         notice = page.locator(".draft-notice")
-        assert "Paused Floor Plan SMS alerts · 2" in notice.inner_text()
+        assert "Disabled SMS drafts · 2" in notice.inner_text()
         field("Search alerts").fill("no matches")
         click("Review drafts")
         assert field("Search alerts").input_value() == ""
@@ -541,7 +630,7 @@ def scenario(browser, width):
         assert page.evaluate(writes) == count
         target.fill("on")
         click("Save alert")
-        assert "Paused Floor Plan SMS alerts · 1" in notice.inner_text()
+        assert "Disabled SMS drafts · 1" in notice.inner_text()
         ready = page.get_by_role("switch", name="Smoke warning")
         assert ready.is_enabled() and ready.get_attribute("aria-checked") == "false"
         assert page.evaluate(writes) == count + 1
@@ -556,7 +645,7 @@ def scenario(browser, width):
         click("Cancel")
         page.evaluate("init('ro')")
         click("Alerte")
-        assert "Alerte SMS suspendate din Planul locuinței · 1" in notice.inner_text()
+        assert "Ciorne SMS dezactivate · 1" in notice.inner_text()
         click("Verifică ciornele")
         assert switches.count() == 1 and switches.first.is_disabled()
         size("drafts-ro")

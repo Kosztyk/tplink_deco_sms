@@ -1,4 +1,4 @@
-# TP-Link Deco SMS · Operator guide for v0.1.5
+# TP-Link Deco SMS · Operator guide for v0.1.8
 
 This unofficial Home Assistant integration runs locally and independently of `tplink_deco`. TP-Link and Deco are trademarks of their respective owners. TP-Link does not sponsor or endorse this project. Use only on networks you are authorized to administer.
 
@@ -10,15 +10,15 @@ Home Assistant Core 2026.12 or later and Python 3.14 are the supported baseline 
 
 Install the integration folder as above, restart Core and use **Settings → Devices & services → Add integration → TP-Link Deco SMS**. Home Assistant installs Paramiko and, on supported installations, the web API library when first required. Allow access to the package index during installation. Supply the SIM gateway’s private IPv4 address, its local app port (22 or 20001) and a 60–3600 second refresh interval. Verify the displayed SSH fingerprint before submitting owner credentials. Keep management ports private. If setup fails, check the selected address, port and LAN access from Home Assistant. Close competing Deco app sessions. Verify a changed key independently. Repeated failed sign-ins can lock the account.
 
-## Upgrade from v0.1.4 or earlier
+## Upgrade to v0.1.8
 
-**Before updating** arrange an alternative for any critical alerts that depend on the old Floor Plan source. Those SMS alerts will stop until you review and re-enable replacements. [Review previous Floor Plan alerts](#review-previous-floor-plan-alerts).
+**Check existing alerts before relying on SMS.** Version 0.1.8 watches Home Assistant entities. It has no dependency on another custom integration. If you have older selections, [check the migration rules](#entity-alerts). Maintain a separate notification route for critical alarms until you verify coverage.
 
-1. Back up Home Assistant. Install v0.1.5 through HACS when available or replace only `/config/custom_components/tplink_deco_sms/` with the matching folder in the install ZIP. Check that `manifest.json` is directly inside it and shows `0.1.5`. The top-level `blueprints` folder is optional.
+1. Back up your Home Assistant configuration and storage. For a manual update, replace only `/config/custom_components/tplink_deco_sms/` with the matching folder in the install ZIP. Check that `manifest.json` is directly inside it and shows `0.1.8`. The top-level `blueprints` folder is optional. Leave dashboard files and unrelated integrations in place.
 2. Keep the existing SMS integration entry, owner login, SSH key, host and working port. TCP 22 is fine for a working X20-4G with wired internet and LTE backup. The separate TP-Link Deco entry can stay disabled. Existing automations that use entities belonging to that other integration still need their own migration.
 3. Restart Home Assistant Core. Refresh your browser or reopen the Companion app. Sign in as an administrator and open **Deco SMS** in the sidebar or append `/tplink-deco-sms` to the Home Assistant base URL. No dashboard YAML or extra frontend registration is needed.
 4. On **Deco units**, choose **Open overview** for a unit. Check the standalone source and the times of the last successful node and client polls. Compare the node and client counts with the Deco app. Check **Cellular**, **SMS → Inbox** and **Sent**. Installation sends no test SMS. A missing reading can reflect firmware, permission or connectivity limits.
-5. Check **Alerts** and **Settings → System → Repairs** for disabled drafts. Review them before relying on alerts. Your existing independent custom and discovery rules, discovery filters, reviewed devices, history, sending permissions and recipient carry over. New [discovered alerts](#automatic-alert-discovery) start off. Disable obsolete beta rules tied to other node IDs and select replacements.
+5. Check **Alerts** and **Settings → System → Repairs** for suspended rules and disabled drafts. Check that the enabled count under **Entity alerts** matches your previous settings and no selected sources are missing. Your existing independent custom and discovery rules, discovery filters, reviewed devices, history, sending permissions and recipient carry over. New [discovered alerts](#automatic-alert-discovery) start off. Disable obsolete beta rules tied to other node IDs and select replacements.
 6. To pause independent mesh and router reads, use **Settings → Devices & services → TP-Link Deco SMS → Configure → Pause local mesh and router monitoring**. Cellular and SMS checks continue. To roll back, first disable new rules, switches and automations, then restore your backup. A backup cannot undo a router command or SMS.
 
 ## Using the panel
@@ -147,9 +147,10 @@ Automatic refreshes update the source list and counts while keeping your draft, 
 
 | Section under `data.alerts` | How to read it |
 | --- | --- |
+| `entity_alerts` | Check the number of available rules, native alerts, monitored binary sensors, selected rules and missing selections. |
 | `summary` | Compare `review_required` (draft count), `enabled_alerts` and counts by severity. `active_alerts`, `pending_alerts` and `missing_alerts` concern enabled rules. |
 | `discovery` | Compare visible, enabled, hidden and protected rules, device groups, new devices, linked devices and exclusion counts. `active_availability` counts visible matching availability conditions, including disabled ones. `hidden.media` counts suggestions hidden by the media filter. |
-| `rules` | Includes all custom rules and drafts plus enabled or edited rules from other sources. A row with `review_required: true` cannot send SMS. Each row has a reference, source, severity, delay in seconds, cooldown in minutes and status flags. Unedited, disabled suggestions contribute to the discovery counts. |
+| `rules` | Includes entity alerts, all custom rules and drafts plus enabled or edited rules from other sources. A row with `review_required: true` cannot send SMS. Each row has a reference, source, severity, delay in seconds, cooldown in minutes and status flags. Unedited, disabled suggestions contribute to the discovery counts. |
 
 For a rule, `missing` means the panel cannot find a source or definition. An enabled rule also has `source_missing`, which uses the same checks as the missing-source sensor and can indicate a temporarily unusable reading. An unavailable state can itself match an offline rule. `pending` means a send is waiting or in progress. `definition_changed` means the live definition differs in severity or timing from what was enabled. The report shows the settings currently used for delivery.
 
@@ -165,19 +166,45 @@ Numeric comparisons use the displayed unit and exclude equality. Percentage thre
 
 **Edit → Save alert** and **Edit → Restore defaults** both switch the rule off until you review and enable it again. To change only the timing while keeping the switch as it is, use the separate [timing editor](#alert-timing). An enabled rule keeps its approved SMS text when a friendly name changes. If an entity ID, device identity or measurement unit changes, check **Source missing**, turn off the obsolete rule and review any replacement.
 
-### Review previous Floor Plan alerts
+### Entity alerts
 
-Version 0.1.5 removes the Floor Plan alert source. The manager has no public interface to list configured rules. The integration no longer reads its internal data, interprets its identifiers or reacts to its popups. Your dashboard runs independently.
+Open **Deco SMS → Open overview → Alerts → Entity alerts**. Each new switch starts off. Select a rule, review the SMS and choose a delay and cooldown. Check for automations that already send an SMS for the same condition.
 
-Only previously **enabled** Floor Plan SMS selections had saved definitions in Deco SMS. At upgrade each becomes one disabled custom draft with a new ID. It keeps the name, original entity, fixed message, severity, delay, cooldown and previous send time. The old trigger is discarded. The integration never guesses a state or threshold. Previously disabled manager definitions are no longer available.
+- **Native alerts.** An existing [Home Assistant Alert](https://www.home-assistant.io/integrations/alert/) entity appears automatically. A change from `idle` to `on` can start a countdown. In this domain `off` means acknowledged. It cancels pending delivery. Turning that occurrence back on does not send a second message. The alert must first return to `idle`. Native repeat intervals do not cause repeated Deco messages.
+- **Ordinary binary sensors.** Supported device classes appear under **View discovered**. For other sensors create a custom rule for the desired state. No special attributes or separate software are required.
+- **Monitored problem sensors.** Registered binary sensors can opt in to a more detailed alert lifecycle using the public state attributes below. These appear under **Entity alerts**. Their default visibility on automatically generated dashboards does not affect the alert switch.
 
-1. Open **Deco SMS → Open overview → Alerts → Review drafts** (**Alerte → Verifică ciornele**). A warning in **Settings → System → Repairs** also shows how many drafts need attention.
-2. Select **Edit**. Check the entity and its actual states in **Developer tools → States**. Replace missing entities. For example, a device might report `unavailable` directly, while a connectivity binary sensor normally reports `off` when disconnected. Confirm which applies to your entity. Check the units for numeric thresholds.
-3. Enter the condition, review the SMS text and timing, then choose **Save alert**. **Turn the saved rule on separately.** Saving or enabling does not replay a condition that is already active. The condition must clear and recur.
-4. Alternatively, review and enable an equivalent suggestion in **View discovered**. Delete the unused draft. Check for duplicate automations and rules. Each enabled source can send a separate message. Acknowledging a dashboard popup no longer cancels a pending SMS.
-5. The Repairs warning clears when all drafts have been edited and saved or deleted. This does **not** confirm that messages are enabled. Verify the individual switches, recipient and sending permission. Test with a safe state change before relying on delivery.
+A first observation, startup, reconnection or restored state never starts a countdown. Acknowledgement, recovery or a missing source cancels delivery before submission. A direct offline monitor also cancels when its source entity recovers. Once the gateway accepts a message it cannot be recalled.
 
-The administrator actions `list_alerts` and `set_alert` expose the same workflow. Rows marked `review_required` accept only `save` with a valid custom condition or `delete`. Enable the reviewed rule with a separate `toggle`. To roll back the migration, restore the pre-upgrade backup.
+The panel displays the latest sensor description. Updating it during a countdown or while waiting for the modem keeps the original deadline, approved text and cooldown. A change to the recipient, the configured timing or the source identity still cancels the pending SMS.
+
+#### Existing selections
+
+| Starting point | Behaviour |
+| --- | --- |
+| v0.1.7 including panel repair 1 | Existing approvals, timing and cooldown history carry over. Keep the integrations that supply selected sensors installed. Check the missing count after restart. |
+| Saved rule from v0.1.4 or the local v0.1.6 build | The saved selection binds only when one registered problem sensor has the matching settings key, opaque alert ID and original source entity. The original message, severity, delay, cooldown and previous send time stay in place. A matching rule keeps its diagnostic reference. |
+| No matching entity, conflict or invalid data | The original selection stays saved and paused. See **Settings → System → Repairs** and the missing count. Restore the original entity or disable the old selection and explicitly review a replacement. No matching by name. |
+| v0.1.5 already started | That version discarded the original condition when creating disabled drafts. Review each draft and select an equivalent entity alert or save a direct custom condition, then enable it separately. A same-entity suggestion may have a different trigger. Delete redundant drafts only after verification. |
+
+The administrator action `list_alerts` reports `entity_alerts` counts for `rules`, `native`, `binary`, `enabled` and `missing`. The first three count valid available candidates. Enabled includes suspended selections. Rows marked `review_required` only accept `save` with an explicit condition or `delete` via `set_alert`. Use a separate `toggle` to enable a reviewed rule.
+
+#### Optional public problem sensor attributes
+
+Any integration may publish these state attributes on a registered `binary_sensor` of device class `problem`. No provider-specific service, domain, imports or files are used. Use a unique and persistent registry identity. The SMS integration never derives a provider's rule ID from a rule or label.
+
+| Field | Contract |
+| --- | --- |
+| `alert_monitor` | Boolean `true` opts the sensor into entity alerts. |
+| `source_entity_id`, `alert_id` | Original monitored entity ID and a stable opaque condition ID. |
+| `acknowledged`, `occurrence_id` | Active is `on`, false and a nonempty occurrence string. Acknowledged is `off`, true and the same string. Cleared is `off`, false and null. Reopening retains the same occurrence. A new incident gets a new ID. |
+| `severity`, `alert_name`, `description` | Optional presentation. Severity is `critical`, `warning` (default), `unavailable` or `info`. |
+| `offline` | Optional boolean. Use true only when the original entity going offline is the trigger. |
+| `matches` | Optional list of exact-state overlap hints such as `[{"condition":"equals","value":"on"}]`. Use only equivalent triggers. |
+
+The sensor should report unavailable before it has evaluated its source. For migration only, a registered unique ID identical to an old SMS setting key can claim that setting subject to the identity checks above. After binding, the Home Assistant registry entry identifies the approved sensor across entity renames. A recreated registry entry cannot inherit that approval automatically. Conflicting claims suspend the selection.
+
+Equivalent discovery suggestions are suppressed using exact overlap hints. Previously configured suggestions remain visible and pause while their verified equivalent is enabled. Custom rules, user automations and other notification channels remain independent. Check for overlap after changing a source.
 
 ### System events and privacy
 

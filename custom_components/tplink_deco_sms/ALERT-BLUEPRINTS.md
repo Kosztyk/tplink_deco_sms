@@ -2,7 +2,7 @@
 
 The two outgoing templates start in preview mode. The third template creates a local notification for incoming messages. Installing a template creates no automation and sends no SMS.
 
-**Optional for v0.1.5.** Start in **Deco SMS → Open overview → Alerts → View discovered** to choose alerts for this Home Assistant installation. [Automatic discovery](README.md#automatic-alert-discovery) works without dashboard YAML. The panel also manages network and custom rules. New suggestions are off until enabled. Upgrading does not require reinstalling any blueprint.
+**Optional for v0.1.8.** Start in **Deco SMS → Open overview → Alerts → View discovered** to choose alerts for this Home Assistant installation. [Automatic discovery](README.md#automatic-alert-discovery) works without dashboard YAML. The panel also manages network and custom rules. New suggestions are off until enabled. Upgrading does not require reinstalling any blueprint.
 
 | What you want | Where to configure it |
 | --- | --- |

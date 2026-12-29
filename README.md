@@ -13,7 +13,7 @@ Home Assistant talks directly to your Deco on the local network. **You can leave
 **Automatic alert discovery** finds supported devices in your own Home Assistant installation. Open [Alerts](#automatic-alert-discovery) to set up a leak warning, a low battery reminder or a device offline message. No dashboard setup is required.
 
 > [!IMPORTANT]
-> **Upgrading from v0.1.4 or earlier with Floor Plan SMS alerts?** Version 0.1.5 removes the Floor Plan alert source. Its previously enabled SMS rules become **disabled custom drafts**. They cannot send messages until you [review and re-enable them](custom_components/tplink_deco_sms/README.md#review-previous-floor-plan-alerts). Make sure you have another way to receive important warnings before updating.
+> **Upgrading with existing SMS rules?** Check **Alerts → Entity alerts** and **Settings → System → Repairs**. Matching selections keep their original approvals and timing. Missing selections remain paused. Review any disabled drafts left by v0.1.5. [Read the migration guide](custom_components/tplink_deco_sms/README.md#entity-alerts).
 
 [![Validation](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml/badge.svg)](https://github.com/Kosztyk/tplink_deco_sms/actions/workflows/validate.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-146b68)](LICENSE)
@@ -148,6 +148,12 @@ For example, find a leak detector by name, review the SMS and enable that rule. 
 
 Use **Edit** to change the severity, fixed SMS text, delay, cooldown or numeric threshold. Review and re-enable the rule after saving its content. A timing-only change keeps its switch position. If a device exposes an unusual state, create a custom rule for it.
 
+### Home Assistant entity alerts
+
+Open **Alerts → Entity alerts** to choose a [built-in Home Assistant Alert](https://www.home-assistant.io/integrations/alert/) or a registered problem sensor that publishes the [documented alert attributes](custom_components/tplink_deco_sms/README.md#optional-public-problem-sensor-attributes). Deco SMS watches Home Assistant state changes and checks the entity registry. You can use discovery, custom rules and native alerts without installing a separate alert manager.
+
+Each new selection starts off. If a sensor updates its description during a countdown, the panel shows the new description and keeps the original deadline and approved SMS text. Acknowledging the alert or clearing the condition still cancels delivery before submission.
+
 ### Network and custom rules
 
 Choose rules individually in **Alerts**. Each has its own switch, delay and cooldown. Built-in rules can warn about a lost or restored wired connection, LTE failover, SIM problems, 80% or 95% data usage, sustained high CPU or RAM, an offline node, a satellite switching to wireless backhaul, an open guest network, a firmware update or a client connection change.
@@ -189,11 +195,13 @@ For outgoing messages, enable sending and set a default recipient for alerts. Th
 4. To fill gaps in traffic or CPU and RAM, optionally enable **Local web readings** under **Configure**. Prefer HTTPS and verify the certificate. For a satellite, select it separately after the first complete mesh poll. Web logins may interrupt another administrator.
 5. For optional SMS alerts, set the recipient under **Configure**, enable sending and choose your rules in **Alerts**. Keep external SMS automations off unless you need them.
 
-## Upgrading from v0.1.4 or earlier
+## Upgrading to v0.1.8
 
 Make a backup, keep your config entry and replace only the integration folder. Restart Home Assistant Core and refresh the browser or Companion app. Your saved exclusions, reviewed devices, independent custom rules and history stay in place. Reopen any filter dialog left open during the upgrade. Pending countdowns are cancelled on restart.
 
-**Former Floor Plan users** should open **Deco SMS → Open overview → Alerts → Review drafts**. The manager does not publish its rule list. Deco SMS now uses the saved entity, message, severity and timing from each previously enabled selection to prepare a draft. Set a direct entity condition, save and explicitly enable the rule, or use an equivalent discovered alert and delete the draft. Dashboard acknowledgements no longer control SMS delivery. Previously disabled manager rules are no longer listed.
+Check **Alerts → Entity alerts** and **Settings → System → Repairs**. If an older selection has no unique matching source, delivery pauses until you restore it or choose a replacement. Keep any integration that supplies your selected sensors running. [Review the migration rules](custom_components/tplink_deco_sms/README.md#existing-selections) before relying on alerts.
+
+**Upgrading from v0.1.5?** Disabled drafts stay disabled. Review the intended condition and enable either a matching entity alert or a custom rule. Check for duplicate automations before enabling SMS.
 
 The existing devices, recipient, permissions and saved rules stay with your entry. Earlier built-in defaults migrate automatically. Review any missing sources, especially rules tied to entities from a separate Deco integration. That integration's entities and automations do not migrate automatically.
 

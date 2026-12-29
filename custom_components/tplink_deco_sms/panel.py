@@ -16,7 +16,7 @@ from . import api
 from .const import DOMAIN
 
 _PATH = "tplink-deco-sms"
-_SCRIPT = "/tplink_deco_sms_static/panel-0.1.5.js"
+_SCRIPT = "/tplink_deco_sms_static/panel-0.1.8.js"
 
 
 @websocket_api.websocket_command(
@@ -104,7 +104,7 @@ async def async_register(hass, _component):
             await panel_custom.async_register_panel(
                 hass,
                 _PATH,
-                "tplink-deco-sms-panel-v015",
+                "tplink-deco-sms-panel-v018",
                 sidebar_title="Deco SMS",
                 sidebar_icon="mdi:message-text-outline",
                 module_url=_SCRIPT,

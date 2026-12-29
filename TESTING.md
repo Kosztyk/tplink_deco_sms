@@ -4,7 +4,9 @@ Run the commands below from the repository root. They use synthetic Deco respons
 
 ## Python and Home Assistant
 
-Use CPython 3.14 and Bash. The following versions reproduce the v0.1.5 development environment.
+Run `python3 scripts/test_package_timestamp.py` to check a same-size panel upgrade with an existing Python cache. Run `node verify_blueprints.cjs` to check the panel registration, compatibility with old panel names and blueprint contents.
+
+Use CPython 3.14 and Bash. The following versions reproduce the v0.1.8 development environment.
 
 ```sh
 python3.14 -m venv .venv
@@ -18,7 +20,9 @@ The runner uses `python3` unless `HASS_PYTHON` selects another interpreter. It r
 
 Discovery tests use synthetic entities and a simulated modem. They check identity and unit changes, missing or hidden sources, activation after a valid reading, and exclusion of sensitive content. The Core test uses direct entity states for custom and discovered alerts. It also checks event dismissal, grouped repairs, private history, admin permissions and saved settings across reload.
 
-The discovery suite checks stale and virtual players, exclusion scopes, recovery after a long outage, duplicate identities across integrations and review persistence. A simulated upgrade verifies that only the six enabled selections among 50 former Floor Plan conditions become disabled custom drafts. Tests check the Repairs count, persistence across reloads, timing and history, storage failure, privacy and the separate save and enable steps. The node address tests cover administrator access, cache invalidation and redaction.
+The discovery suite checks stale players, filtering, device grouping, outage recovery and review persistence. A simulated upgrade reconnects six saved selections among 50 registered sources. The Core suite tests native Alert actions and problem sensors, conflicting identities, acknowledgement, reconnection, offline recovery, duplicate suppression, timing, Repairs and privacy. Disabled v0.1.5 drafts require explicit review.
+
+The v0.1.8 regression test changes a problem sensor's description ten seconds into a fifteen-second countdown and again as the simulated modem becomes available. The approved text must be submitted exactly once at the original deadline. Acknowledgement during the same wait must cancel the submission without starting a cooldown.
 
 The 0.1.3 regression tests change a media player’s availability while a camera exclusion is being edited. They also cover concurrent saves, missing selections, stale reviews and a newly linked source. Diagnostics tests verify that downloads leave the discovery baseline, review state and pending timers alone. They check reference stability after reload, separation across gateways, effective timing and exclusion of private content.
 

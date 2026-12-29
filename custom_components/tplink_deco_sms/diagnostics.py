@@ -9,7 +9,7 @@ from . import mesh, metrics, router
 from .alert_rules import LEVELS
 from .const import DEFAULT_PORT
 
-_SOURCES = ("custom", "discovery", "network", "reminder", "server")
+_SOURCES = ("entity", "custom", "discovery", "network", "reminder", "server")
 
 
 def _rule_report(row, effective):
@@ -40,7 +40,13 @@ def _rule_report(row, effective):
         for key in ("severity", "hold_seconds", "cooldown_minutes")
     ):
         details["definition_changed"] = True
-    for flag in ("waiting", "review_required", "timing_overridden"):
+    for flag in (
+        "acknowledged",
+        "shadowed",
+        "waiting",
+        "review_required",
+        "timing_overridden",
+    ):
         if row.get(flag) is True:
             details[flag] = True
     return details
@@ -63,12 +69,24 @@ def _alert_report(engine):
     details = [
         _rule_report(row, engine.enabled.get(row["id"], row))
         for row in rows
-        if row["enabled"] or row["overridden"] or row["source"] == "custom"
+        if row["enabled"] or row["overridden"] or row["source"] in ("custom", "entity")
     ]
     # Do not expose the original sort order, which depends on private labels.
     details.sort(key=lambda row: row["diagnostic_ref"] or "")
     return {
+        "entity_alerts": listing["entity_alerts"],
         "summary": {
+            "enabled_entity": listing["entity_alerts"]["enabled"],
+            "entity_rules": listing["entity_alerts"]["rules"],
+            "entity_by_severity": {
+                level: sum(
+                    r["source"] == "entity"
+                    and not r["missing"]
+                    and r["severity"] == level
+                    for r in rows
+                )
+                for level in LEVELS
+            },
             "total_rules": len(rows),
             "review_required": sum(bool(row.get("review_required")) for row in details),
             "enabled_alerts": counts["enabled_alerts"],

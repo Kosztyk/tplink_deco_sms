@@ -42,6 +42,18 @@ def legacy_rule(i, entity_id, severity):
     }
 
 
+def old_draft(old):
+    return {
+        **old,
+        "source": "custom",
+        "id": "c_example",
+        "condition": "equals",
+        "value": "",
+        "custom": True,
+        "review_required": True,
+    }
+
+
 class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.now = 1800000000
@@ -66,7 +78,7 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.send = self.enterContext(
             patch.object(api, "send_sms", return_value={"status": "sent", "id": 7})
         )
-        registry = Mock()
+        self.registry = registry = Mock()
         registry.async_get_entity_id.return_value = None
         registry.async_get.return_value = None
         self.enterContext(patch.object(rules.er, "async_get", return_value=registry))
@@ -395,7 +407,7 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_draft_never_suppresses_or_replays_a_discovered_alarm(self):
         await self.engine.stop()
         old = legacy_rule(1, "binary_sensor.smoke", "critical")
-        self.saved["enabled"] = {old["id"]: old}
+        self.saved["custom"] = {"c_example": old_draft(old)}
         await self.start()
         rule = self.smoke()
         key = rule["id"]
@@ -455,14 +467,13 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         await self.advance(0)
         self.send.assert_called_once()
 
-    async def test_legacy_selection_requires_new_condition_then_separate_opt_in(self):
+    async def test_disarmed_015_draft_requires_new_condition_then_separate_opt_in(self):
         await self.engine.stop()
         selected = legacy_rule(1, OFFLINE, "unavailable")
         key = selected["id"]
         self.saved = {
-            "enabled": {key: selected},
-            "timings": {key: timing(18, 7)},
-            "last": {key: self.now - 600},
+            "custom": {"c_example": {**old_draft(selected), **timing(18, 7)}},
+            "last": {"c_example": self.now - 600},
         }
         await self.start()
         self.assertFalse(self.smoke("on")["enabled"])
@@ -507,35 +518,27 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         await self.advance(1)
         self.send.assert_called_once_with(RECIPIENT, selected["message"])
 
-    async def test_failed_migration_can_retry_without_arming_or_duplicating_a_draft(
-        self,
-    ):
+    async def test_missing_entity_preserves_approval_even_if_disable_save_fails(self):
         await self.engine.stop()
         old = legacy_rule(3, CRITICAL, "critical")
         self.saved = {"enabled": {old["id"]: old}}
+        self.store.async_save.reset_mock()
+        await self.start()
+        self.store.async_save.assert_not_awaited()
+        self.assertTrue(self.row(old["id"])["missing"])
+        self.assertTrue(self.row(old["id"])["pending_binding"])
+        self.issue.assert_called_once()
         self.store.async_save.side_effect = OSError("Storage unavailable")
         with self.assertRaises(OSError):
-            await self.start()
-        self.assertEqual(self.saved, {"enabled": {old["id"]: old}})
-        self.assertFalse(self.engine.by_entity)
-        self.assertFalse(self.engine.enabled)
-        self.issue.assert_not_called()
-        self.engine.detach()
+            await self.toggle(old["id"], False)
+        self.assertIn(old["id"], self.engine.enabled)
         self.store.async_save.side_effect = self.save
-        await self.start()
-        (draft,) = self.saved["custom"].values()
-        self.assertFalse(self.saved["enabled"])
-        self.assertTrue(draft["review_required"])
-        self.assertEqual(draft["message"], old["message"])
-        self.issue.assert_called_once()
-        await self.restart()
-        self.assertEqual(self.engine.custom, {draft["id"]: draft})
+        await self.toggle(old["id"], False)
         self.assertFalse(self.engine.enabled)
-        self.publish(CRITICAL)
-        await self.advance(0)
+        self.dismiss.assert_called_once()
         self.send.assert_not_called()
 
-    async def test_upgrade_migrates_armed_b15_rules_but_keeps_custom_timing_and_history(
+    async def test_upgrade_preserves_approved_delay_custom_timing_and_history(
         self,
     ):
         await self.engine.stop()
@@ -563,18 +566,18 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
             "last": {old["id"]: self.now - 2000},
         }
         await self.start()
-        (draft_id,) = set(self.engine.custom) - {CUSTOM}
-        self.assert_timing(draft_id, 120, 15, enabled=False)
+        key = old["id"]
+        self.assert_timing(key, 120, 15, enabled=True)
         self.assert_timing(CUSTOM, 120, 23, enabled=True)
         self.assertEqual(self.engine.history, history)
-        self.assertEqual(self.engine.last[draft_id], self.now - 2000)
-        self.assertNotIn("Legacy description", json.dumps(self.row(draft_id)))
+        self.assertEqual(self.engine.last[key], self.now - 2000)
+        self.assertNotIn("Legacy description", json.dumps(self.row(key)))
         await self.edit(CUSTOM, timing(19, 31))
         await self.restart()
         self.assert_timing(CUSTOM, 19, 31, enabled=True)
-        self.assert_timing(draft_id, 120, 15, enabled=False)
-        self.assertEqual(set(self.engine.enabled), {CUSTOM})
-        self.assertTrue(self.row(draft_id)["review_required"])
+        self.assert_timing(key, 120, 15, enabled=True)
+        self.assertEqual(set(self.engine.enabled), {CUSTOM, key})
+        self.assertTrue(self.row(key)["missing"])
         self.send.assert_not_called()
 
     async def test_rule_settings_survive_toggle_restart_and_reset(self):
@@ -673,80 +676,217 @@ class TestAlertTiming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.row(self.offline)["pending"], pending)
         self.send.assert_not_called()
 
-    async def test_upgrade_converts_only_six_saved_selections_out_of_fifty_to_drafts(
-        self,
-    ):
+    async def test_six_of_fifty_from_014_and_016_no_replay_or_retargeting(self):
         await self.engine.stop()
-        # The old integration persisted only enabled copies, never the whole
-        # catalogue. Populate the HA states independently of those selections.
-        selected = {}
+        selected, records = {}, {}
+        self.states["sensor.demo"] = State("sensor.demo", "ok")
+        self.hass.states.async_all = lambda domain: [
+            s for eid, s in self.states.items() if eid.startswith(domain + ".")
+        ]
+        self.registry.async_get.side_effect = records.get
         for i in range(50):
             eid = f"binary_sensor.example_{i}"
+            target = f"binary_sensor.problem_{i}"
             self.states[eid] = State(eid, "off")
-            if i < 5 or i == 33:
-                row = legacy_rule(i, eid, "critical" if i < 5 else "unavailable")
-                selected[row["id"]] = row
-        self.saved = {"enabled": selected}
-        await self.start()
-        self.assertFalse(self.engine.enabled)
-        self.assertEqual(len(self.engine.custom), 6)
-        self.assertEqual(
-            self.issue.call_args.kwargs["translation_placeholders"], {"count": "6"}
-        )
-        drafts = deepcopy(self.engine.custom)
-        self.assertEqual(
-            {r["entity_id"] for r in drafts.values()},
-            {r["entity_id"] for r in selected.values()},
-        )
-        for key, draft in drafts.items():
-            previous = next(
-                r for r in selected.values() if r["entity_id"] == draft["entity_id"]
+            r = legacy_rule(
+                i, eid, "critical" if i < 23 else "warning" if i < 33 else "unavailable"
             )
-            self.assertRegex(key, r"^c_[a-f0-9]{32}$")
-            self.assertEqual(draft["id"], key)
-            self.assertEqual(draft["source"], "custom")
-            self.assertTrue(draft["custom"])
-            self.assertTrue(draft["review_required"])
-            self.assertEqual((draft["condition"], draft["value"]), ("equals", ""))
+            if i < 5 or i == 33:
+                selected[r["id"]] = r
+            records[target] = SimpleNamespace(
+                id=f"record{i}",
+                platform="test",
+                unique_id=r["id"],
+                disabled_by=None,
+                hidden_by="integration",
+            )
+            self.states[target] = State(
+                target,
+                "on" if i == 0 else "off",
+                {
+                    "alert_id": r["value"],
+                    "alert_monitor": True,
+                    "device_class": "problem",
+                    "source_entity_id": eid,
+                    "alert_name": "Current name",
+                    "severity": r["severity"],
+                    "offline": i >= 33,
+                    "matches": [],
+                    "occurrence_id": "one" if i == 0 else None,
+                    "acknowledged": False,
+                },
+            )
+        self.saved = {
+            "enabled": selected,
+            "last": {next(iter(selected)): self.now - 5000},
+        }
+        await self.start()
+        self.assertEqual(set(self.engine.enabled), set(selected))
+        self.assertFalse(self.engine.custom)
+        self.assertEqual(
+            self.engine.listing()["entity_alerts"],
+            {"rules": 50, "binary": 50, "native": 0, "enabled": 6, "missing": 0},
+        )
+        self.assertEqual(self.engine.counts()["enabled_critical"], 5)
+        self.assertEqual(self.engine.counts()["enabled_unavailable"], 1)
+        self.assertEqual(self.engine.counts()["active_alerts"], 1)
+        for key, original in selected.items():
+            current = self.engine.enabled[key]
+            self.assertEqual(current["source"], "entity")
+            self.assertEqual(current["source_entity_id"], original["entity_id"])
             for field in (
-                "name",
                 "message",
+                "name",
                 "severity",
                 "hold_seconds",
                 "cooldown_minutes",
             ):
-                self.assertEqual(draft[field], previous[field])
-            self.assertFalse(self.row(key)["enabled"])
-            with self.assertRaises(ServiceValidationError):
-                await self.toggle(key)
-            self.report(
-                draft, "on" if draft["severity"] == "critical" else "unavailable"
-            )
+                self.assertEqual(current[field], original[field])
+        self.assertNotIn("opaque-legacy-token", json.dumps(self.engine.listing()))
+        await self.restart()
+        await self.advance(20)
         self.assertFalse(self.engine.pending)
-        self.assertFalse(self.engine.counts()["enabled_alerts"])
-        self.assertNotIn("opaque-legacy-token", json.dumps(self.engine.snapshot()))
-        await self.advance(30)
-        safety = self.smoke()
-        catalog = self.engine.listing()["discovery"]
-        await self.engine.change(
+        # Registry replacements and cross-platform duplicate unique IDs are unsafe.
+        target = "binary_sensor.problem_0"
+        records[target].id = "other-record"
+        await self.restart()
+        self.assertEqual(self.engine.counts()["missing_alerts"], 1)
+        records[target].id = "record0"
+        clone = "binary_sensor.copy"
+        records[clone] = SimpleNamespace(
+            id="other",
+            platform="another",
+            unique_id=records[target].unique_id,
+            disabled_by=None,
+            hidden_by=None,
+        )
+        self.states[clone] = State(clone, "on", self.states[target].attributes)
+        await self.restart()
+        self.assertEqual(self.engine.counts()["missing_alerts"], 1)
+        del self.states[clone]
+        await self.restart()
+        self.assertEqual(self.engine.counts()["missing_alerts"], 0)
+        self.send.assert_not_called()
+
+    async def arm_problem_sensor(self):
+        eid = "binary_sensor.robot_problem"
+        record = SimpleNamespace(
+            id="problem-record",
+            platform="test",
+            unique_id="robot-problem",
+            disabled_by=None,
+            hidden_by=None,
+        )
+        self.registry.async_get.side_effect = {eid: record}.get
+        self.states[eid] = State(
+            eid,
+            "off",
             {
-                "operation": "filters",
-                "preview": catalog["revision"],
-                "rule": {
-                    **catalog["settings"],
-                    "hide_unavailable": True,
-                    "entities": [safety["entity_id"]],
-                },
-            }
+                "alert_monitor": True,
+                "device_class": "problem",
+                "alert_id": "robot-error",
+                "source_entity_id": OFFLINE,
+                "description": "Robot needs attention",
+                "acknowledged": False,
+            },
+        )
+        self.hass.states.async_all = lambda domain: (
+            [self.states[eid]] if domain == "binary_sensor" else []
         )
         await self.restart()
-        self.assertFalse(self.engine.enabled)
-        self.assertEqual(self.engine.custom, drafts)
-        self.assertNotIn("opaque-legacy-token", json.dumps(self.saved))
-        self.assertFalse(
-            any(row["source"] == "floorplan" for row in self.engine.listing()["rules"])
-        )
+        (key,) = self.engine.entities.readings
+        await self.edit(key, timing(15, 5))
+        await self.toggle(key)
+
+        def publish(value="on", **attributes):
+            old = self.states[eid]
+            new = self.states[eid] = State(eid, value, {**old.attributes, **attributes})
+            self.engine.entities._event(
+                SimpleNamespace(
+                    data={"entity_id": eid, "new_state": new, "old_state": old}
+                )
+            )
+
+        publish(occurrence_id="first")
+        return key, publish
+
+    async def test_problem_description_refresh_keeps_original_sms_deadline(self):
+        key, publish = await self.arm_problem_sensor()
+        message = self.engine.enabled[key]["message"]
+        start = self.now
+        await self.advance(10)
+        publish(description="Updated details")
+        self.assertIn("Updated details", self.row(key)["description"])
+        await self.advance(4)
         self.send.assert_not_called()
+        self.assertEqual(self.row(key)["pending"]["due_at"], start + 15)
+        self.before_reserve = lambda: publish(description="New details at modem lock")
+        await self.advance(1)
+        await self.advance(30)
+        self.send.assert_called_once_with(RECIPIENT, message)
+        (record,) = self.engine.history
+        self.assertEqual(record["status"], "sent")
+        self.assertEqual(record["submitted_at"], start + 15)
+
+    async def test_problem_description_refresh_still_honors_acknowledgement(self):
+        key, publish = await self.arm_problem_sensor()
+        self.before_reserve = lambda: publish(
+            "off", acknowledged=True, description="Acknowledged at modem lock"
+        )
+        await self.advance(15)
+        self.send.assert_not_called()
+        self.assertNotIn(key, self.engine.last)
+        (record,) = self.engine.history
+        self.assertEqual(record["reason"], "acknowledged")
+
+    async def test_problem_description_refresh_cannot_retarget_pending_sms(self):
+        key, publish = await self.arm_problem_sensor()
+        await self.advance(10)
+        publish(alert_id="different-alert", description="Different source")
+        self.assertTrue(self.row(key)["missing"])
+        self.assertNotIn(key, self.engine.pending)
+        await self.advance(15)
+        self.send.assert_not_called()
+        self.assertNotIn(key, self.engine.last)
+        (record,) = self.engine.history
+        self.assertEqual(record["reason"], "unavailable")
+
+    async def test_alert_rechecks_at_modem_lock_and_waits_for_explicit_clear(self):
+        eid = "alert.door_open"
+        self.states[eid] = State(eid, "idle")
+        self.hass.states.async_all = lambda domain: (
+            [self.states[eid]] if domain == "alert" else []
+        )
+        await self.restart()
+        row = next(r for r in self.engine.listing()["rules"] if r["source"] == "entity")
+        key = row["id"]
+        await self.toggle(key)
+
+        def publish(value):
+            new = State(eid, value)
+            old = self.states[eid]
+            self.states[eid] = new
+            self.engine.entities._event(
+                SimpleNamespace(
+                    data={"entity_id": eid, "new_state": new, "old_state": old}
+                )
+            )
+
+        publish("on")
+        self.assertIn(key, self.engine.pending)
+        self.before_reserve = lambda: self.states.update({eid: State(eid, "off")})
+        await self.advance(0)
+        self.send.assert_not_called()
+        self.assertEqual(self.engine.history[0]["reason"], "acknowledged")
+        self.before_reserve = None
+        publish("off")
+        publish("on")
+        await self.advance(0)
+        self.send.assert_not_called()
+        publish("idle")
+        publish("on")
+        await self.advance(0)
+        self.send.assert_called_once()
 
     async def test_filters_preserve_armed_discoveries_and_custom_countdowns(self):
         safety = self.smoke()

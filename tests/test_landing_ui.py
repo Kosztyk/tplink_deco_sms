@@ -46,7 +46,7 @@ mount()
 """.replace("PANEL_TAG", tag)
 
 
-def run(browser, width):
+def run(browser, width, host_tag=tag):
     page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -55,7 +55,7 @@ def run(browser, width):
     page.clock.install()
     page.set_content("<style>body{margin:0}</style>")
     page.add_script_tag(path=str(js))
-    page.add_script_tag(content=mock)
+    page.add_script_tag(content=mock.replace(tag, host_tag))
     cards = page.locator(".unit-card")
     toggle = page.get_by_role("switch")
     address = page.locator(".unit-address").first
@@ -153,6 +153,7 @@ def run(browser, width):
         assert not errors, errors
         print(
             width,
+            host_tag,
             "PASS · units, status, artwork, MAC privacy, gateway fallback, EN/RO, admin access",
         )
     finally:
@@ -166,4 +167,7 @@ with sync_playwright() as pw:
     )
     for width in (1440, 768, 390, 320):
         run(browser, width)
+    # Older installs can serve the current script under the previous panel name.
+    run(browser, 390, "tplink-deco-sms-panel-v012")
+    run(browser, 390, "tplink-deco-sms-panel-v017")
     browser.close()

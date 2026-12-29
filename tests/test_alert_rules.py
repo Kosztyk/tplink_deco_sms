@@ -1,4 +1,4 @@
-"""Synthetic alert sources, conditions and safe upgrade drafts.
+"""Synthetic conditions, public entity sources and safe upgrade identity checks.
 
 Run PYTHONPATH=$PWD python3 -Bu tests/test_alert_rules.py
 """
@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.tplink_deco_sms import alert_rules as rules
-from custom_components.tplink_deco_sms import alerts
+from custom_components.tplink_deco_sms import alerts, entity_alerts
 
 
 def _state(value, entity_id="sensor.test", **attributes):
@@ -126,46 +126,211 @@ class CustomRuleTest(unittest.TestCase):
         self.assertEqual(self.rule(message="{{ 4 + 2 }}")["message"], "{{ 4 + 2 }}")
 
 
-class RetiredSourceTest(unittest.TestCase):
-    def test_older_selections_without_timing_fields(self):
-        stored = {k: BASE[k] for k in ("entity_id", "name", "message", "severity")}
-        stored["severity"] = "unavailable"
-        draft = rules.review_draft(stored, {})
-        self.assertEqual((draft["hold_seconds"], draft["cooldown_minutes"]), (15, 15))
-        stored["severity"] = "critical"
-        draft = rules.review_draft(stored, {"hold_seconds": 7})
-        self.assertEqual((draft["hold_seconds"], draft["cooldown_minutes"]), (7, 5))
+class PublicEntityTest(unittest.TestCase):
+    def setUp(self):
+        self.key = "f_" + "a" * 32
+        self.eid = "binary_sensor.generic_problem"
+        self.token = "opaque token #1"
+        self.source = "sensor.test"
+        self.entries = {
+            self.eid: SimpleNamespace(
+                id="provider-entry",
+                unique_id=self.key,
+                disabled_by=None,
+                hidden_by="integration",
+                platform="generic_provider",
+            )
+        }
+        registry = self.enterContext(patch.object(entity_alerts.er, "async_get"))
+        registry.return_value.async_get.side_effect = self.entries.get
 
-    def test_only_local_settings_survive_and_no_trigger_is_inferred(self):
-        for old_value in ("unavailable", "on", "private|hidden", None):
-            former = {
+    def problem(self, value="off", entity_id=None, **changes):
+        attributes = {
+            "device_class": "problem",
+            "alert_monitor": True,
+            "source_entity_id": self.source,
+            "alert_id": self.token,
+            "occurrence_id": None,
+            "offline": True,
+            "alert_name": "Current label",
+            "acknowledged": False,
+            "severity": "unavailable",
+            "matches": [{"condition": "equals", "value": "unavailable"}],
+            **changes,
+        }
+        return _state(value, entity_id or self.eid, **attributes)
+
+    def monitor(self, *states):
+        hass = _hass(*states)
+        hass.bus = Mock()
+        monitor = entity_alerts.EntityAlerts(hass, Mock(), Mock())
+        monitor.start()
+        self.addCleanup(monitor.stop)
+        return monitor
+
+    def old_selection(self, **changes):
+        return entity_alerts.legacy_selection(
+            {
                 **BASE,
-                "id": "opaque",
                 "source": "floorplan",
                 "condition": "floorplan",
-                "value": old_value,
-                "description": "private",
+                "custom": False,
+                "value": self.token,
+                "id": self.key,
+                **changes,
             }
-            draft = rules.review_draft(former, {"hold_seconds": 19})
-            self.assertEqual(draft["hold_seconds"], 19)
-            self.assertEqual(draft["cooldown_minutes"], 60)
-            self.assertTrue(draft["review_required"])
-            self.assertEqual(draft["source"], "custom")
-            self.assertEqual(draft["value"], "")
-            self.assertNotIn("private", str(draft))
-            for state in ("", "on", "unavailable", "10.5"):
-                self.assertFalse(rules.match(draft, _state(state)))
-            with self.assertRaises(ServiceValidationError):
-                rules.custom(_hass(_state("on")), {k: draft[k] for k in rules.FIELDS})
+        )
 
-    def test_no_manager_access_or_manager_identifier_algorithm(self):
+    def test_native_alerts_accept_standard_states_without_registry_or_custom_attributes(
+        self,
+    ):
+        for state, active, ack in (
+            ("idle", False, False),
+            ("on", True, False),
+            ("off", False, True),
+        ):
+            item = entity_alerts.read(_hass(), _state(state, "alert.example"))
+            self.assertIs(item.active, active)
+            self.assertIs(item.acknowledged, ack)
+            self.assertEqual(item.rule["source"], "entity")
+            self.assertEqual(item.rule["entity_id"], "alert.example")
+            self.assertIsNone(item.occurrence)
+        for value in ("unknown", "unavailable", "alerting"):
+            self.assertIsNone(
+                entity_alerts.read(_hass(), _state(value, "alert.example"))
+            )
+        self.assertIsNone(
+            entity_alerts.read(_hass(), _state("on", "alert.example", restored=True))
+        )
+
+    def test_old_approved_settings_require_matching_public_identity(self):
+        monitor = self.monitor(self.problem())
+        saved = self.old_selection()
+        self.assertTrue(saved["pending_binding"])
+        self.assertIsNone(monitor.current(saved))
+        self.assertEqual(monitor.check(saved, None), "unavailable")
+        for change in (
+            {"value": ""},
+            {"value": "another"},
+            {"entity_id": "sensor.other"},
+            {"id": "f_" + "b" * 32},
+        ):
+            self.assertIsNone(monitor.bind(self.old_selection(**change)))
+        bound = monitor.bind(saved)
+        self.assertEqual(bound["entity_id"], self.eid)
+        self.assertEqual(bound["registry_id"], "provider-entry")
+        self.assertNotIn("pending_binding", bound)
+        for field in (
+            "name",
+            "severity",
+            "message",
+            "hold_seconds",
+            "cooldown_minutes",
+        ):
+            self.assertEqual(bound[field], saved[field])
+        self.assertEqual(monitor.check(bound, None), "recovered")
+        self.assertFalse(monitor.transition.called)
+        self.entries[self.eid].id = "replacement"
+        self.assertEqual(monitor.check(bound, None), "unavailable")
+        self.assertIsNone(self.monitor(self.problem()).bind(bound))
+
+    def test_two_platforms_claiming_the_same_selection_do_not_bind(self):
+        other = "binary_sensor.independent"
+        self.entries[other] = SimpleNamespace(
+            id="another-entry",
+            unique_id=self.key,
+            disabled_by=None,
+            platform="other_platform",
+        )
+        monitor = self.monitor(self.problem(), self.problem(entity_id=other))
+        self.assertIsNone(monitor.bind(self.old_selection()))
+        self.assertNotIn(self.key, monitor.readings)
+
+    def test_advertised_overlaps_and_occurrence_validation(self):
+        active = self.problem("on", occurrence_id="episode one")
+        monitor = self.monitor(active)
+        item = monitor.readings[self.key]
+        self.assertEqual(item.rule["hold_seconds"], 15)
+        self.assertEqual(item.rule["cooldown_minutes"], 15)
+        self.assertTrue(item.active)
+        self.assertEqual(monitor.check(item.rule, "episode two"), "recovered")
+        self.assertIsNone(monitor.check(item.rule, "episode one"))
+        discovery = {
+            "source": "discovery",
+            "entity_id": self.source,
+            "condition": "equals",
+            "value": "unavailable",
+        }
+        self.assertTrue(entity_alerts.covered(discovery, item.matches))
+        for change in (
+            {"value": "unknown"},
+            {"source": "custom"},
+            {"condition": "above"},
+        ):
+            self.assertFalse(
+                entity_alerts.covered({**discovery, **change}, item.matches)
+            )
+        # Last-minute ACK must win even if the state callback has not run yet.
+        monitor.hass.states.get = lambda eid: self.problem(
+            acknowledged=True, occurrence_id="episode one"
+        )
+        self.assertEqual(monitor.check(item.rule, "episode one"), "acknowledged")
+
+    def test_invalid_or_unregistered_problem_sensors_fail_closed(self):
+        for changes in (
+            {"restored": True},
+            {"alert_monitor": 1},
+            {"device_class": "smoke"},
+            {"source_entity_id": self.eid},
+            {"source_entity_id": "invalid"},
+            {"alert_id": ""},
+            {"acknowledged": "false"},
+            {"acknowledged": True},
+            {"occurrence_id": "stale"},
+            {"value": "on"},
+            {"value": "on", "occurrence_id": "episode", "acknowledged": True},
+            {"offline": 0},
+            {"severity": "urgent"},
+            {"matches": [{"condition": "above", "value": "0"}]},
+            {"matches": [None]},
+            {"matches": {}},
+            {"value": "unavailable"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertIsNone(entity_alerts.read(_hass(), self.problem(**changes)))
+        self.entries[self.eid].disabled_by = "user"
+        self.assertIsNone(entity_alerts.read(_hass(), self.problem()))
+        self.entries.clear()
+        self.assertIsNone(entity_alerts.read(_hass(), self.problem()))
+
+    def test_drafts_do_not_acquire_an_implied_trigger(self):
+        draft = {
+            **BASE,
+            "id": "c_example",
+            "custom": True,
+            "source": "custom",
+            "review_required": True,
+            "condition": "equals",
+            "value": "",
+        }
+        for state in ("", "on", "unavailable", "10.5"):
+            self.assertFalse(rules.match(draft, _state(state)))
+        with self.assertRaises(ServiceValidationError):
+            rules.custom(_hass(_state("on")), {key: draft[key] for key in rules.FIELDS})
+
+    def test_no_provider_internals_or_reconstructed_identifier_algorithm(self):
         from pathlib import Path
 
-        for module in (rules, alerts):
+        folder = Path(alerts.__file__).parent
+        for path in folder.glob("*.py"):
+            self.assertNotIn("floorplan_alert_manager", path.read_text(), path.name)
+        for module in (rules, alerts, entity_alerts):
             source = Path(module.__file__).read_text()
-            self.assertNotIn("floorplan_alert_manager", source)
             self.assertNotIn("hass.data", source)
-            self.assertNotIn("_ready", source.replace("sim_ready", ""))
+            self.assertNotIn("._ready", source)
+        self.assertNotIn(
+            "services.async_call", Path(entity_alerts.__file__).read_text()
+        )
         for name in ("_key", "_ident", "floor_rules", "active_floor", "floor_triggers"):
             self.assertFalse(hasattr(rules, name))
 

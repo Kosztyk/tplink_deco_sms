@@ -126,26 +126,6 @@ def _message(level, name):
     return text
 
 
-def review_draft(approved, timing_override):
-    """Keep local settings only. A retired source's condition is not portable."""
-    severity = approved["severity"]
-    hold = approved.get(
-        "hold_seconds", OFFLINE_DELAY if severity == "unavailable" else 0
-    )
-    cooldown = approved.get("cooldown_minutes", 5 if severity == "critical" else 15)
-    return {
-        "id": "c_" + uuid4().hex,
-        "custom": True,
-        "source": "custom",
-        "review_required": True,
-        "condition": "equals",
-        "value": "",
-        **{k: approved[k] for k in ("entity_id", "name", "message", "severity")},
-        "hold_seconds": timing_override.get("hold_seconds", hold),
-        "cooldown_minutes": timing_override.get("cooldown_minutes", cooldown),
-    }
-
-
 def network_rules(hass, entry):
     """Extra, individually selectable Deco checks only where HA exposes the source."""
     result = {}
@@ -436,7 +416,7 @@ def match(rule, state):
     if rule["source"] == "reminder":
         # A run is a point in time. An enabled automation is never an active alarm.
         return False
-    if rule.get("review_required"):
+    if rule.get("review_required") or rule["source"] == "entity":
         return False
     if rule["condition"] == "equals":
         return state.state == rule["value"]
