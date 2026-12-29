@@ -173,13 +173,22 @@ For outgoing messages, enable sending and set a default recipient for alerts. Th
 
 ## Install
 
-### HACS custom repository
+### Install with HACS (recommended)
 
-[Open the custom repository in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=Kosztyk&repository=tplink_deco_sms&category=integration) or follow these steps.
+1. Open **HACS** in the Home Assistant sidebar and search for **TP-Link Deco SMS**.
+2. Select **TP-Link Deco SMS** and choose **Download**.
+3. Restart Home Assistant, then [connect your Deco and verify the setup](#connect-and-verify).
 
-1. In HACS, open the menu and choose **Custom repositories**.
+<details>
+<summary>Can't find TP-Link Deco SMS in HACS?</summary>
+
+[Open TP-Link Deco SMS in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=Kosztyk&repository=tplink_deco_sms&category=integration) or add the repository manually.
+
+1. Open the HACS menu and choose **Custom repositories**.
 2. Enter `https://github.com/Kosztyk/tplink_deco_sms`, choose **Integration** and select **Add**.
-3. Download **TP-Link Deco SMS** and restart Home Assistant.
+3. Download **TP-Link Deco SMS**, restart Home Assistant and [continue with setup](#connect-and-verify).
+
+</details>
 
 ### Manual installation
 
